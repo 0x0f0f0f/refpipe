@@ -111,3 +111,114 @@ def test_bib_errors_collected():
     assert any("[e]" in p and "no key" in p for p in problems)
     assert any("[ml4t]" in p and "no DOI, eprint, URL or ISBN" in p for p in problems)
     assert "duplicate key" in str(exc.value) and "no full author list" in str(exc.value)
+
+
+EGG_SHA = "1f3c" * 10
+
+
+def repo_row(name="egg", *, notes=None, bib=None, project=None):
+    meta = {"id": "git:github.com/egraphs-good/egg", "url": "https://github.com/egraphs-good/egg", "name": "egg",
+            "sha": EGG_SHA, "date": "2026-12-04", "year": 2026, "license": "MIT", "ref": "main", "paths": [],
+            "type": "software"}
+    notes = {"title": "egg", "authors": ["Max Willsey", "Yihong Zhang"], "key": "", "summary": "Done.",
+             "tags": ["egraphs"]} if notes is None else notes
+    return Row(name, "repos", f"git:github.com/egraphs-good/egg@{EGG_SHA}", meta, notes, project or {}, bib or {},
+               f"repos/{name}/NOTES.md")
+
+
+def test_repos_table_and_software_bib():
+    rows = [repo_row(project={"consult_for": "e-graph API", "tags": ["rust"]}),
+            arxiv_row("a", "alpha-2026-a", 2026, "2601.00001", tags=["gp"])]
+    text = render_index(rows)
+    assert text.index("## papers") < text.index("## repos") < text.index("## By tag")
+    assert "| Name | Commit | License | Upstream | Tags | Consult for |" in text
+    assert (f"| [egg](repos/egg/NOTES.md) (notes TODO) | `{EGG_SHA[:12]}` | MIT | "
+            "[github.com/egraphs-good/egg](https://github.com/egraphs-good/egg) | egraphs, rust | e-graph API |") in text
+    assert "- `egraphs`: egg\n" in text
+    bib = render_bib(rows)
+    assert '% metadata_sources = ["arxiv", "git"]' in bib
+    assert ("@software{egg,\n"
+            "  author        = {Max Willsey and Yihong Zhang},\n"
+            "  title         = {{egg}},\n"
+            f"  version       = {{{EGG_SHA[:12]}}},\n"
+            "  year          = {2026},\n"
+            "  url           = {https://github.com/egraphs-good/egg},\n"
+            f"  note          = {{commit {EGG_SHA[:12]}}},\n"
+            "}") in bib
+    named = repo_row(notes={"key": "egg-rs", "authors": [], "summary": "x"}, bib={"author": ["The egg team"]})
+    assert "@software{egg-rs,\n  author        = {The egg team}," in render_bib([named])
+
+
+def test_repo_bib_errors():
+    with pytest.raises(BibError) as exc:
+        render_bib([repo_row(notes={"authors": []}), repo_row("bad", notes={"key": "Bad Key", "authors": ["A B"]})])
+    problems = exc.value.problems
+    assert any("[repos.egg]" in p and "author = [...] to [repos.egg.bib]" in p for p in problems)
+    assert any("[repos.bad]" in p and "'Bad Key' does not match" in p for p in problems)
+
+
+def vor_row(**bib):
+    r = arxiv_row("egg", "willsey-2021-egg", 2020, "2004.03082", authors=["Max Willsey", "Fabrício Olivetti de França"],
+                  bib=bib, primary="cs.PL")
+    r.meta |= {"title": "egg: Fast and Extensible Equality Saturation", "year": 2021, "type": "article",
+               "venue": "Proceedings of the ACM on Programming Languages", "volume": "5", "number": "POPL",
+               "pages": "1--29", "doi": "10.1145/3434304",
+               "vor": {"doi": "10.1145/3434304", "ra": "Crossref", "type": "article",
+                       "title": "egg: fast and extensible equality saturation.",
+                       "authors": ["Max Willsey", "Fabricio Olivetti De Franca"]}}
+    return r
+
+
+def test_bib_published_version():
+    bib = render_bib([vor_row()])
+    assert '% metadata_sources = ["arxiv", "crossref"]' in bib
+    assert ("@article{willsey-2021-egg,\n"
+            "  author        = {Max Willsey and Fabrício Olivetti de França},\n"
+            "  title         = {{egg: Fast and Extensible Equality Saturation}},\n"
+            "  journal       = {Proceedings of the ACM on Programming Languages},\n"
+            "  volume        = {5},\n"
+            "  number        = {POPL},\n"
+            "  pages         = {1--29},\n"
+            "  year          = {2021},\n"
+            "  doi           = {10.1145/3434304},\n"
+            "  eprint        = {2004.03082},\n"
+            "  archivePrefix = {arXiv},\n"
+            "  primaryClass  = {cs.PL},\n"
+            "  url           = {https://arxiv.org/abs/2004.03082},\n"
+            "}") in bib
+
+
+def test_bib_published_version_conflicts():
+    count = vor_row()
+    count.meta["vor"]["authors"] = ["Max Willsey"]
+    names = vor_row()
+    names.slug, names.notes["key"], names.meta["id"] = "b", "willsey-2021-b", "arxiv:2004.00002"
+    names.meta["vor"] |= {"authors": ["Max Willsey", "Fabrício Olivetti"], "doi": "10.1/b"}
+    names.meta["doi"] = "10.1/b"
+    title = vor_row()
+    title.slug, title.notes["key"], title.meta["id"] = "c", "willsey-2021-c", "arxiv:2004.00003"
+    title.meta["vor"] |= {"title": "egg: Fast Equality Saturation", "doi": "10.1/c"}
+    title.meta["doi"] = "10.1/c"
+    with pytest.raises(BibError) as exc:
+        render_bib([count, names, title])
+    problems = exc.value.problems
+    assert any("[egg]" in p and "arXiv lists 2 authors, Crossref 10.1145/3434304 lists 1" in p
+               and "[papers.egg.bib]" in p for p in problems)
+    assert any("[b]" in p and "family names differ" in p and "'Fabrício Olivetti de França' vs 'Fabrício Olivetti'" in p
+               for p in problems)
+    assert any("[c]" in p and "title differs" in p and 'title = "..." in [papers.c.bib]' in p for p in problems)
+    assert len(problems) == 3
+    count.bib, names.bib, title.bib = {"author": ["Max Willsey"]}, {"author": ["Max Willsey", "F O"]}, {"title": "T"}
+    assert "@article{willsey-2021-c," in render_bib([count, names, title])
+    with pytest.raises(BibError, match="differs from the asserted DOI"):
+        render_bib([vor_row(doi="10.9/other")])
+
+
+def test_bib_types_from_meta():
+    r = book_row()
+    r.meta |= {"type": "techreport", "venue": "Packt Labs"}
+    bib = render_bib([r])
+    assert "@techreport{jansen-2026-ml4t," in bib and "  institution   = {Packt Labs}," in bib
+    r.meta["type"] = "article"
+    del r.meta["venue"]
+    assert "@misc{jansen-2026-ml4t," in render_bib([r])  # no venue: never a journal-less @article

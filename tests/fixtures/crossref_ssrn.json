@@ -1,0 +1,36 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message": {
+  "publisher": "Elsevier BV",
+  "short-container-title": [],
+  "DOI": "10.2139/ssrn.5774302",
+  "type": "posted-content",
+  "title": [
+   "DNA-Inspired Time Series Encoding: A Glimpse Into The Next 4-Hour Timeframe"
+  ],
+  "author": [
+   {
+    "given": "Bao",
+    "family": "Bui-Quang"
+   }
+  ],
+  "container-title": [],
+  "issued": {
+   "date-parts": [
+    [
+     2025
+    ]
+   ]
+  },
+  "relation": {},
+  "group-title": "SSRN",
+  "posted": {
+   "date-parts": [
+    [
+     2025
+    ]
+   ]
+  }
+ }
+}

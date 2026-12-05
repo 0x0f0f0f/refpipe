@@ -1,0 +1,45 @@
+{
+ "meta": {
+  "count": 1
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W7238640502",
+   "doi": null,
+   "display_name": "AlphaFormer: End-to-End Symbolic Regression of Alpha Factors with Transformers",
+   "publication_year": 2026,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Haotong Huang"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jie Peng"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Zezhen Ding"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Pingzhi Li"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Tianlong Chen"
+     }
+    }
+   ],
+   "primary_location": {
+    "source": {
+     "display_name": "Proceedings of Machine Learning Research"
+    }
+   }
+  }
+ ]
+}

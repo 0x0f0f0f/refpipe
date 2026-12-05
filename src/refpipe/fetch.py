@@ -1,4 +1,8 @@
-"""Fetch arXiv papers and add owner PDFs into the store: layers, SOURCE.md provenance and meta.toml."""
+"""Fetch arXiv papers and add owner PDFs into the store: layers, SOURCE.md provenance and meta.toml.
+
+meta.toml is derived offline from the raw files in `entry/meta/` (arXiv atom + arXivRaw, crossref.json,
+datacite.json, landing-meta.json, manual.toml); see `derive_meta`.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ import zlib
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote, unquote, urlencode
 
 import tomlkit
 import xberg
@@ -21,7 +26,7 @@ from lxml import etree
 
 from . import net
 from .convert import PDF_COMMAND, XBERG_VERSION, ConvertError, html_to_markdown, pdf_to_markdown
-from .ids import Ref, sha256_file
+from .ids import DOI_RE, Ref, sha256_file
 from .store import Store, atomic_dir, atomic_write
 
 ARXIV_LAYERS = ("src", "html", "md", "pdf", "alphaxiv")
@@ -47,6 +52,30 @@ LICENSES = {
     "arxiv.org/licenses/nonexclusive-distrib/1.0": "LicenseRef-arXiv-nonexclusive",
 }
 MANUAL_REQUIRED = ("title", "authors", "year")
+ARXIV_DOI_PREFIX = "10.48550/"  # arXiv's own DOIs, never a published version
+NO_EMAIL = "no email configured"
+CREATION_RE = re.compile(rb"/CreationDate\s*\(D:(\d{4})(\d{2})?(\d{2})?")
+XMP_CREATE_RE = re.compile(rb"<xmp:CreateDate>\s*(\d{4}(?:-\d{2}){0,2})")
+PAGES_RE = re.compile(r"\s*[-–—]+\s*")
+
+# meta.toml top-level fields, in order; manual.toml keys override them all.
+TOP_FIELDS = ("title", "authors", "year", "type", "venue", "volume", "number", "pages", "publisher", "isbn", "doi",
+              "url")
+# What a published version (VoR) supplies on top of the preprint or landing page: merge rules, MetadataSources §4.3.
+PUBLISHED_FIELDS = ("type", "venue", "volume", "number", "pages", "publisher", "isbn")
+# Crossref `type` -> BibTeX entry type; anything else is misc.
+CROSSREF_TYPES = {
+    "journal-article": "article", "proceedings-article": "inproceedings", "posted-content": "misc",
+    "book": "book", "monograph": "book", "edited-book": "book", "reference-book": "book",
+    "book-chapter": "incollection", "book-section": "incollection", "book-part": "incollection",
+    "dissertation": "phdthesis", "report": "techreport", "report-component": "techreport",
+}
+# DataCite `types.resourceTypeGeneral` -> BibTeX entry type; anything else is misc.
+DATACITE_TYPES = {
+    "JournalArticle": "article", "ConferencePaper": "inproceedings", "Preprint": "misc", "Book": "book",
+    "BookChapter": "incollection", "Dissertation": "phdthesis", "Report": "techreport", "Software": "software",
+}
+VOR_FILES = ("crossref.json", "datacite.json")
 
 
 class FetchError(Exception):
@@ -60,7 +89,7 @@ def fetch_arxiv(store: Store, ref: Ref, *, layers: Iterable[str], email: str | N
         raise FetchError(f"unknown layers {sorted(unknown)}; choose from {ARXIV_LAYERS}")
 
     def get(url: str, lane: str = "arxiv"):
-        return net.get(url, lane, home=store.home, email=email)
+        return net.get(url, lane, email=email)
 
     entry = store.entry(ref)
     versions = _ensure_metadata(entry, ref, get)
@@ -85,7 +114,12 @@ def fetch_arxiv(store: Store, ref: Ref, *, layers: Iterable[str], email: str | N
         state["unavailable"][layer] = reason
         atomic_write(d / STATE, json.dumps(state, indent=1, sort_keys=True))
 
-    if "src" in want and not ((d / "src").is_dir() or (state.get("pdf_only") and (d / "paper.pdf").exists())):
+    def save() -> None:
+        atomic_write(d / STATE, json.dumps(state, indent=1, sort_keys=True))
+
+    has_src = (d / "src").is_dir() or (state.get("pdf_only") and (d / "paper.pdf").exists()) \
+        or (state.get("ps_only") and (d / "paper.ps").exists())
+    if "src" in want and not has_src:
         resp = get(urls["src"])
         if resp.status_code != 200:
             raise FetchError(f"{urls['src']}: HTTP {resp.status_code}")
@@ -96,13 +130,18 @@ def fetch_arxiv(store: Store, ref: Ref, *, layers: Iterable[str], email: str | N
             atomic_write(d / "paper.pdf", data)
             state["pdf_only"] = True
             record("paper.pdf", urls["src"])
+        elif (ps := _postscript(data)) is not None:  # pre-2000s papers: a single (gzipped) PostScript file
+            atomic_write(d / "paper.ps", ps)
+            state["ps_only"] = True
+            record("paper.ps", urls["src"])
         else:
             with atomic_dir(d / "src") as tmp:
                 kind = _unpack(data, tmp, urls["src"])
             record("src/", urls["src"], format=kind, download_bytes=len(data))
-    pdf_only = bool(state.get("pdf_only"))
+    pdf_only, ps_only = bool(state.get("pdf_only")), bool(state.get("ps_only"))
 
-    if want & {"html", "md"} and not pdf_only and not (d / "paper.html").exists() and "html" not in state["unavailable"]:
+    if want & {"html", "md"} and not (pdf_only or ps_only) and not (d / "paper.html").exists() \
+            and "html" not in state["unavailable"]:
         tried = []
         # ar5iv keeps one snapshot per paper (no version), so it only stands in for the latest version
         for url in (urls["html"], urls["ar5iv"]) if v == max(versions) else (urls["html"],):
@@ -149,8 +188,15 @@ def fetch_arxiv(store: Store, ref: Ref, *, layers: Iterable[str], email: str | N
                 md, pages = pdf_to_markdown(d / "paper.pdf")
                 atomic_write(d / "paper.md", md)
                 record("paper.md", "paper.pdf", xberg=XBERG_VERSION, pages=pages)
+            elif ps_only:
+                unavailable("md", "PostScript-only e-print; xberg does not convert PostScript")
         except ConvertError as e:  # the other layers stand; paper.md is kept only when conversion is exact
             unavailable("md", f"xberg {XBERG_VERSION}: {e}")
+
+    # The published version, if the authors asserted one: fetched once; never aborts the arXiv fetch.
+    if doi := _atom_doi(_atom_entry((entry / "meta" / "metadata.atom").read_bytes(), ref.key)):
+        try_vor(entry / "meta", doi, email, state)
+        save()
 
     meta = write_meta(entry)
     atomic_write(d / "SOURCE.md", _arxiv_source(ref, d, state, meta, versions))
@@ -164,27 +210,16 @@ def add_file(store: Store, pdf: Path, manual: dict) -> Ref:
             raise FetchError(f"{pdf}: not a PDF")
     ref = Ref("file", sha256_file(pdf))
     entry = store.entry(ref)
-    manual_path = entry / "meta" / "manual.toml"
-    old = tomllib.loads(manual_path.read_text()) if manual_path.exists() else {}
-    merged = old | manual
-    if missing := [k for k in MANUAL_REQUIRED if not merged.get(k)]:
-        raise FetchError(f"{pdf}: metadata needs {', '.join(missing)} (got {sorted(merged) or 'nothing'})")
-    if not (isinstance(merged["authors"], list) and all(isinstance(a, str) for a in merged["authors"])):
-        raise FetchError(f"{pdf}: authors must be a list of full names, got {merged['authors']!r}")
-    if not isinstance(merged["year"], int):
-        raise FetchError(f"{pdf}: year must be an integer, got {merged['year']!r}")
+    merge_manual(entry, manual, str(pdf), MANUAL_REQUIRED)
     if not (entry / "paper.pdf").exists():
         atomic_write(entry / "paper.pdf", pdf.read_bytes())
-    if merged != old:
-        atomic_write(manual_path, tomlkit.dumps(merged))
     if not (entry / "paper.md").exists() or not (entry / "SOURCE.md").exists():
-        md, pages = pdf_to_markdown(entry / "paper.pdf")
+        md, _pages = pdf_to_markdown(entry / "paper.pdf")
         atomic_write(entry / "paper.md", md)
-        size = (entry / "paper.pdf").stat().st_size
         atomic_write(entry / "SOURCE.md", "\n".join([
             f"# Source: {ref}",
             "",
-            f"- `paper.pdf`: owner-supplied ({pdf.name}), {size} bytes, {pages} pages, sha256 {ref.key}",
+            f"- `paper.pdf`: owner-supplied ({pdf.name}), {pdf_facts(entry / 'paper.pdf')}",
             f"- `paper.md`: `{PDF_COMMAND}` (xberg {XBERG_VERSION}); one `<!-- PAGE n -->` marker per page",
             "- equations: lossy (PDF text extraction; check formulas against the rendered page)",
             "",
@@ -193,41 +228,332 @@ def add_file(store: Store, pdf: Path, manual: dict) -> Ref:
     return ref
 
 
+def merge_manual(entry: Path, manual: dict, what: str, required: tuple[str, ...] = ()) -> dict:
+    """Validate `manual` merged over `entry/meta/manual.toml` and save it if it changed; returns the merged fields."""
+    path = entry / "meta" / "manual.toml"
+    old = tomllib.loads(path.read_text()) if path.exists() else {}
+    merged = old | manual
+    if missing := [k for k in required if not merged.get(k)]:
+        raise FetchError(f"{what}: metadata needs {', '.join(missing)} (got {sorted(merged) or 'nothing'}); "
+                         "pass them with --meta")
+    if "authors" in merged and not (isinstance(merged["authors"], list)
+                                    and all(isinstance(a, str) for a in merged["authors"])):
+        raise FetchError(f"{what}: authors must be a list of full names, got {merged['authors']!r}")
+    if "year" in merged and not isinstance(merged["year"], int):
+        raise FetchError(f"{what}: year must be an integer, got {merged['year']!r}")
+    if merged != old:
+        atomic_write(path, tomlkit.dumps(merged))
+    return merged
+
+
+def pdf_facts(pdf: Path) -> str:
+    """`N bytes, P pages, sha256 H, created YYYY-MM-DD` for SOURCE.md."""
+    data = pdf.read_bytes()
+    pages = _page_count(data)
+    created = "unknown"
+    if m := CREATION_RE.search(data):
+        created = "-".join(p.decode() for p in m.groups() if p)
+    elif m := XMP_CREATE_RE.search(data):
+        created = m[1].decode()
+    return (f"{len(data)} bytes, {pages if pages is not None else 'unknown'} pages, "
+            f"sha256 {hashlib.sha256(data).hexdigest()}, created {created}")
+
+
+def _page_count(data: bytes) -> int | None:
+    try:
+        return xberg.pdf_page_count(data)
+    except Exception:  # noqa: BLE001 -- xberg raises its own error classes; SOURCE.md says "unknown pages"
+        return None
+
+
 def write_meta(entry: Path) -> dict:
-    """Derive `entry/meta.toml` from the raw files in `entry/meta/`; returns the written dict."""
-    meta_dir = entry / "meta"
-    if (meta_dir / "manual.toml").exists():
-        manual = tomllib.loads((meta_dir / "manual.toml").read_text())
-        out = {"schema": 1, "id": f"file:sha256:{entry.name.removeprefix('sha256-')}",
-               "title": _ws(manual["title"]), "authors": manual["authors"], "year": manual["year"],
-               "type": manual.get("type", "misc")}
-        out |= {k: v for k, v in manual.items() if k not in out}
-        pdf = entry / "paper.pdf"
-        out["file"] = {"sha256": entry.name.removeprefix("sha256-"), "pages": xberg.pdf_page_count(pdf.read_bytes())}
-    else:
-        atom = _atom_entry((meta_dir / "metadata.atom").read_bytes(), entry.name)
-        raw = _raw_record((meta_dir / "oai-arxivraw.xml").read_bytes(), entry.name)
-        versions = _raw_versions(raw)
-        out = {"schema": 1, "id": f"arxiv:{raw.findtext(f'{RAW}id').strip()}",
-               "title": _ws(atom.findtext(f"{ATOM}title")),
-               "authors": [_ws(a.findtext(f"{ATOM}name")) for a in atom.iter(f"{ATOM}author")],
-               "year": int(versions[1]["date"][:4]) if 1 in versions else int(versions[min(versions)]["date"][:4]),
-               "type": "article"}
-        primary = atom.find(f"{ARXIV}primary_category")
-        arxiv = {
-            "primary": primary.get("term") if primary is not None else None,
-            "categories": [c.get("term") for c in atom.iter(f"{ATOM}category")],
-            "license": _spdx(raw.findtext(f"{RAW}license")),
-            "journal_ref": _ws(atom.findtext(f"{ARXIV}journal_ref")),
-            "doi": _ws(atom.findtext(f"{ARXIV}doi")),
-            "comment": _ws(atom.findtext(f"{ARXIV}comment")),
-            "versions": [{"v": n, "date": versions[n]["date"], "size": versions[n]["size"]} for n in sorted(versions)],
-        }
-        if arxiv["doi"] and arxiv["doi"].startswith("10.48550/"):
-            arxiv["doi"] = None
-        out["arxiv"] = {k: v for k, v in arxiv.items() if v}
+    """Derive `entry/meta.toml` from the raw files in `entry/meta/` (`derive_meta`); returns the written dict."""
+    out = derive_meta(entry)
     atomic_write(entry / "meta.toml", tomlkit.dumps(out))
     return out
+
+
+def derive_meta(entry: Path) -> dict:
+    """meta.toml for any paper entry, offline, from `entry/meta/` (MetadataSources §4.3/§4.4).
+
+    Top level: title, authors (full names), year, type (BibTeX), venue, volume, number, pages, publisher, isbn,
+    doi, url; then tables `[arxiv]`, `[vor]` (the published version: an arXiv paper's asserted DOI, or the DOI
+    record itself), `[landing]` (citation_* tags) and `[file]` (entry-level paper.pdf). Title and authors come
+    from the id's own registry; a VoR supplies type, venue, volume, number, pages, publisher and the year
+    (manual > VoR issued > arXiv v1). `meta/manual.toml` overrides everything.
+    """
+    kind, meta_dir = entry.parent.name, entry / "meta"
+    manual = tomllib.loads((meta_dir / "manual.toml").read_text()) if (meta_dir / "manual.toml").exists() else {}
+    fields: dict = {}
+    tables: dict = {}
+    vor = None
+    if kind == "arxiv":
+        ident, fields, tables["arxiv"] = _arxiv_meta(meta_dir, entry.name)
+        if doi := tables["arxiv"].get("doi"):
+            vor = vor_record(meta_dir, doi)
+    elif kind in ("doi", "ssrn"):
+        ref = Ref(kind, unquote(entry.name))
+        ident = str(ref)
+        vor = vor_record(meta_dir, ref.key if kind == "doi" else f"10.2139/ssrn.{ref.key}")
+        if vor:
+            fields = {k: vor.get(k) for k in ("title", "authors", "doi")}
+        fields["url"] = ref.url
+    elif kind == "url":
+        landing = json.loads((meta_dir / "landing-meta.json").read_text())
+        ident = f"url:{landing['url']}"
+        tables["landing"] = landing_fields(landing)
+        fields = {k: v for k, v in tables["landing"].items() if k in TOP_FIELDS}
+        if doi := fields.get("doi"):
+            vor = vor_record(meta_dir, doi)
+    elif kind == "file":
+        ident = f"file:sha256:{entry.name.removeprefix('sha256-')}"
+    else:
+        raise FetchError(f"{entry}: not a paper entry")
+    if vor:
+        tables["vor"] = vor
+        fields |= {k: vor[k] for k in PUBLISHED_FIELDS if vor.get(k)}
+        if vor.get("issued"):
+            fields["year"] = int(vor["issued"][:4])
+    fields |= manual
+    fields["title"] = _ws(fields.get("title"))
+    fields.setdefault("type", "misc")
+    if missing := [k for k in MANUAL_REQUIRED if not fields.get(k)]:
+        raise FetchError(f"{ident}: the metadata sources give no {', '.join(missing)}; pass them with --meta")
+    pdf = entry / "paper.pdf"
+    if pdf.exists() and kind != "arxiv":
+        data = pdf.read_bytes()
+        tables["file"] = _clean({"sha256": hashlib.sha256(data).hexdigest(), "pages": _page_count(data)})
+    out = {"schema": 1, "id": ident}
+    out |= {k: fields[k] for k in TOP_FIELDS if fields.get(k) not in (None, "", [])}
+    out |= {k: v for k, v in fields.items() if k not in TOP_FIELDS and v not in (None, "", [])}
+    out |= {k: v for k, v in tables.items() if v}
+    return out
+
+
+def _arxiv_meta(meta_dir: Path, key: str) -> tuple[str, dict, dict]:
+    """(id, top-level fields, [arxiv] table) from metadata.atom and oai-arxivraw.xml."""
+    atom = _atom_entry((meta_dir / "metadata.atom").read_bytes(), key)
+    raw = _raw_record((meta_dir / "oai-arxivraw.xml").read_bytes(), key)
+    versions = _raw_versions(raw)
+    aid = raw.findtext(f"{RAW}id").strip()
+    primary = atom.find(f"{ARXIV}primary_category")
+    arxiv = {
+        "primary": primary.get("term") if primary is not None else None,
+        "categories": [c.get("term") for c in atom.iter(f"{ATOM}category")],
+        "license": _spdx(raw.findtext(f"{RAW}license")),
+        "journal_ref": _ws(atom.findtext(f"{ARXIV}journal_ref")),
+        "doi": _atom_doi(atom),
+        "comment": _ws(atom.findtext(f"{ARXIV}comment")),
+        "versions": [{"v": n, "date": versions[n]["date"], "size": versions[n]["size"]} for n in sorted(versions)],
+    }
+    fields = {
+        "title": _ws(atom.findtext(f"{ATOM}title")),
+        "authors": [_ws(a.findtext(f"{ATOM}name")) for a in atom.iter(f"{ATOM}author")],
+        "year": int(versions[min(versions)]["date"][:4]),
+        "doi": arxiv["doi"],
+        "url": f"https://arxiv.org/abs/{aid}",
+    }
+    return f"arxiv:{aid}", fields, _clean(arxiv)
+
+
+def _atom_doi(atom) -> str | None:
+    """The DOI the authors asserted on arXiv, lowercased; arXiv's own 10.48550 DOIs are not a published version."""
+    doi = (_ws(atom.findtext(f"{ARXIV}doi")) or "").split(" ")[0].lower()
+    return doi if doi and not doi.startswith(ARXIV_DOI_PREFIX) else None
+
+
+# --- published versions: doi.org RA lookup -> Crossref or DataCite ---
+
+
+def fetch_vor(meta_dir: Path, doi: str, email: str | None) -> tuple[str, str]:
+    """Save the Crossref or DataCite record of `doi` as `meta_dir/<crossref|datacite>.json`, routed by
+    `doi.org/doiRA`. Returns (file name, URL without the mailto). Crossref abstracts are dropped (not CC0)."""
+    if not email:
+        raise FetchError(f"{NO_EMAIL}: Crossref and DataCite need your email (REFPIPE_EMAIL, config `email` or "
+                         f"git user.email) to look up DOI {doi}")
+    path = quote(doi, safe="/")
+    ra_url = f"https://doi.org/doiRA/{path}"
+    resp = net.get(ra_url, "doi", email=email)
+    if resp.status_code != 200:
+        raise FetchError(f"{ra_url}: HTTP {resp.status_code}")
+    try:
+        answer = json.loads(resp.content)[0]
+    except (ValueError, IndexError, KeyError) as e:
+        raise FetchError(f"{ra_url}: unreadable response: {e}") from e
+    ra = answer.get("RA")
+    if ra == "Crossref":
+        url = f"https://api.crossref.org/works/{path}"
+        data = _json(net.get(f"{url}?{urlencode({'mailto': email})}", "crossref", email=email), url)
+        if not isinstance(data.get("message"), dict):
+            raise FetchError(f"{url}: no Crossref work in the response")
+        data["message"].pop("abstract", None)
+        name, body = "crossref.json", json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+    elif ra == "DataCite":
+        url = f"https://api.datacite.org/dois/{path}"
+        resp = net.get(url, "datacite", email=email)
+        if not isinstance(_json(resp, url).get("data"), dict):
+            raise FetchError(f"{url}: no DataCite record in the response")
+        name, body = "datacite.json", resp.content
+    elif ra:
+        raise FetchError(f"DOI {doi} is registered with {ra}; refpipe reads only Crossref and DataCite records, "
+                         "pass the metadata with --meta")
+    else:
+        raise FetchError(f"DOI {doi}: {answer.get('status') or 'unknown to doi.org'}")
+    atomic_write(meta_dir / name, body)
+    return name, url
+
+
+def try_vor(meta_dir: Path, doi: str, email: str | None, state: dict) -> None:
+    """Fetch a published version's record once, for arXiv and landing-page entries. A failure never aborts the
+    entry: its reason goes to `state["unavailable"]["vor"]` (retried only when an email was missing before)."""
+    if vor_record(meta_dir, doi) is not None:
+        return
+    previous = state["unavailable"].get("vor")
+    if previous and not (email and previous.startswith(NO_EMAIL)):
+        return
+    try:
+        name, url = fetch_vor(meta_dir, doi, email)
+    except FetchError as e:
+        state["unavailable"]["vor"] = str(e)
+        return
+    state["unavailable"].pop("vor", None)
+    state["files"][f"meta/{name}"] = {"url": url, "fetched": _today()}
+
+
+def vor_record(meta_dir: Path, doi: str) -> dict | None:
+    """The `[vor]` table from `meta_dir`'s Crossref or DataCite record of `doi`, or None."""
+    for name in VOR_FILES:
+        if (path := meta_dir / name).exists():
+            data = json.loads(path.read_text())
+            rec = crossref_fields(data["message"]) if name == "crossref.json" else datacite_fields(data["data"])
+            if rec.get("doi") == doi.lower():
+                return rec
+    return None
+
+
+def crossref_fields(m: dict) -> dict:
+    """Bibliographic fields of one Crossref work (`message`)."""
+    ctype = m.get("type")
+    venue = _first(m.get("container-title")) or (m.get("group-title") if ctype == "posted-content" else None)
+    license_url = next((x.get("URL") for x in m.get("license", []) if x.get("content-version") == "vor"), None)
+    issued = next((d for k in ("issued", "published", "published-print", "published-online", "posted")
+                   if (d := _date_parts(m.get(k)))), None)
+    return _clean({
+        "doi": (m.get("DOI") or "").lower(),
+        "ra": "Crossref",
+        "type": CROSSREF_TYPES.get(ctype, "misc"),
+        "title": _ws(_first(m.get("title"))),
+        "authors": [n for a in m.get("author", []) if (n := _ws(_join(a.get("given"), a.get("family")) or a.get("name")))],
+        "issued": issued,
+        "venue": _ws(venue),
+        "venue_short": _ws(_first(m.get("short-container-title"))),
+        "volume": m.get("volume"),
+        "number": m.get("issue"),
+        "pages": _pages(m.get("page")),
+        "publisher": _ws(m.get("publisher")),
+        "isbn": _first(m.get("ISBN")),
+        "license": _spdx(license_url),
+        "preprints": [r["id"].lower() for r in m.get("relation", {}).get("has-preprint", [])
+                      if r.get("id-type") == "doi" and r.get("id")],
+    })
+
+
+def datacite_fields(d: dict) -> dict:
+    """Bibliographic fields of one DataCite record (`data`)."""
+    a = d.get("attributes", {})
+    cont = a.get("container") or {}
+    publisher = a.get("publisher")
+    first, last = cont.get("firstPage"), cont.get("lastPage")
+    license_url = next((r.get("rightsUri") for r in a.get("rightsList", []) if r.get("rightsUri")), None)
+    return _clean({
+        "doi": (a.get("doi") or d.get("id") or "").lower(),
+        "ra": "DataCite",
+        "type": DATACITE_TYPES.get((a.get("types") or {}).get("resourceTypeGeneral"), "misc"),
+        "title": _ws(_first([t.get("title") for t in a.get("titles", [])])),
+        "authors": [n for c in a.get("creators", [])
+                    if (n := _ws(_join(c.get("givenName"), c.get("familyName")) or full_name(c.get("name"))))],
+        "issued": str(a["publicationYear"]) if a.get("publicationYear") else None,
+        "venue": _ws(cont.get("title")),
+        "volume": cont.get("volume"),
+        "number": cont.get("issue"),
+        "pages": _pages(f"{first}--{last}" if first and last else first),
+        "publisher": _ws(publisher.get("name") if isinstance(publisher, dict) else publisher),
+        "license": _spdx(license_url),
+        "preprints": [r["relatedIdentifier"].lower() for r in a.get("relatedIdentifiers", [])
+                      if r.get("relationType") in ("IsVersionOf", "HasVersion")
+                      and (r.get("relatedIdentifier") or "").lower().startswith(ARXIV_DOI_PREFIX)],
+    })
+
+
+def landing_fields(landing: dict) -> dict:
+    """The `[landing]` table from `landing-meta.json` (`{"url", "citation": {citation_name: [values]}}`)."""
+    c = landing.get("citation", {})
+
+    def one(*names: str) -> str | None:
+        return next((v for n in names if (v := _ws(_first(c.get(n))))), None)
+
+    date = one("citation_publication_date", "citation_date", "citation_online_date")
+    journal, conference = one("citation_journal_title"), one("citation_conference_title")
+    first, last = one("citation_firstpage"), one("citation_lastpage")
+    doi = (m := DOI_RE.match(one("citation_doi") or "")) and m["doi"].lower()
+    return _clean({
+        "url": landing["url"],
+        "title": one("citation_title"),
+        "authors": [full_name(a) for a in c.get("citation_author", []) if _ws(a)],
+        "year": int(y[0]) if date and (y := re.search(r"\d{4}", date)) else None,
+        "date": date,
+        "type": "article" if journal else "inproceedings" if conference else None,
+        "venue": journal or conference,
+        "volume": one("citation_volume"),
+        "number": one("citation_issue"),
+        "pages": _pages(f"{first}--{last}" if first and last else first),
+        "publisher": one("citation_publisher"),
+        "isbn": one("citation_isbn"),
+        "doi": doi if doi and not doi.startswith(ARXIV_DOI_PREFIX) else None,
+        "pdf_url": one("citation_pdf_url"),
+    })
+
+
+def full_name(name: str | None) -> str | None:
+    """"Last, First" -> "First Last"; anything else as is (whitespace normalized)."""
+    name = _ws(name)
+    if name and name.count(",") == 1:
+        last, first = (p.strip() for p in name.split(","))
+        return _ws(f"{first} {last}")
+    return name
+
+
+def _json(resp, url: str) -> dict:
+    if resp.status_code != 200:
+        raise FetchError(f"{url}: HTTP {resp.status_code}")
+    try:
+        data = json.loads(resp.content)
+    except ValueError as e:
+        raise FetchError(f"{url}: not JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise FetchError(f"{url}: unexpected JSON")
+    return data
+
+
+def _date_parts(d: dict | None) -> str | None:
+    parts = [p for p in ((d or {}).get("date-parts") or [[]])[0] if p]
+    return "-".join([f"{parts[0]:04d}", *(f"{p:02d}" for p in parts[1:3])]) if parts else None
+
+
+def _pages(pages: str | None) -> str | None:
+    return PAGES_RE.sub("--", pages.strip()) if pages and pages.strip() else None
+
+
+def _first(values) -> str | None:
+    return values[0] if isinstance(values, list) and values else None
+
+
+def _join(*parts: str | None) -> str | None:
+    return " ".join(p for p in parts if p) or None
+
+
+def _clean(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v not in (None, "", [])}
 
 
 # --- arXiv metadata ---
@@ -296,7 +622,7 @@ def _spdx(url: str | None) -> str | None:
     if not url:
         return None
     url = url.strip()
-    bare = url.split("://", 1)[-1].removeprefix("www.").rstrip("/")
+    bare = url.split("://", 1)[-1].removeprefix("www.").rstrip("/").removesuffix("/legalcode")
     if m := CC_RE.search(bare):
         return f"CC-{m[1].upper()}-{m[2]}"
     return LICENSES.get(bare, url)
@@ -318,6 +644,15 @@ def _urls(ref: Ref) -> dict[str, str]:
         "pdf": f"https://arxiv.org/pdf/{base}",
         "alphaxiv": f"https://www.alphaxiv.org/abs/{ref.key}.md",
     }
+
+
+def _postscript(data: bytes) -> bytes | None:
+    """The PostScript document of a single-file e-print (plain or gzipped), else None."""
+    try:
+        payload = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+    except (OSError, EOFError, zlib.error):
+        return None  # _unpack reports the corrupt gzip
+    return payload if payload.startswith(b"%!PS") else None
 
 
 def _unpack(data: bytes, dest: Path, url: str) -> str:
@@ -397,7 +732,7 @@ def _arxiv_source(ref: Ref, d: Path, state: dict, meta: dict, versions: dict[int
         "",
     ]
     src = d / "src"
-    for name in ("src/", "paper.html", "paper.md", "paper.pdf", "alphaxiv.md"):
+    for name in ("src/", "paper.html", "paper.md", "paper.pdf", "paper.ps", "alphaxiv.md"):
         path = d / name
         if not path.exists():
             continue
@@ -417,9 +752,22 @@ def _arxiv_source(ref: Ref, d: Path, state: dict, meta: dict, versions: dict[int
         lines.append(f"- `{name}`: {info.get('url', 'unknown URL')}, {size}{extra}, fetched {info.get('fetched', '?')}")
     if state.get("pdf_only"):
         lines.append("- e-print is PDF-only (no LaTeX source)")
+    if state.get("ps_only"):
+        lines.append("- e-print is PostScript-only (no LaTeX source)")
     for layer, reason in sorted(gone.items()):
-        lines.append(f"- {layer}: not available ({reason})")
+        if layer != "vor":
+            lines.append(f"- {layer}: not available ({reason})")
+    if doi := meta["arxiv"].get("doi"):
+        lines += ["", "## Published version", ""]
+        if vor := meta.get("vor"):
+            name = f"meta/{vor['ra'].lower()}.json"
+            when = files.get(name, {}).get("fetched")
+            lines.append(f"- DOI {doi} (asserted on arXiv): {vor['ra']} record `{name}`"
+                         + (f", fetched {when}" if when else ""))
+        else:
+            lines.append(f"- DOI {doi} (asserted on arXiv): not fetched ({gone.get('vor', 'not attempted')})")
     lines += ["", "## Entry point", ""]
+    main = None
     if src.is_dir():
         main, missing = _entry_point(src)
         lines.append(f"- entry point: `src/{main}`" if main else "- entry point: none found")
@@ -427,12 +775,16 @@ def _arxiv_source(ref: Ref, d: Path, state: dict, meta: dict, versions: dict[int
     else:
         lines.append("- no `src/`")
     lines += ["", "## Equations", ""]
-    if src.is_dir() or (d / "paper.html").exists():
-        how = ["LaTeX in `src/`"] if src.is_dir() else []
+    if main or (d / "paper.html").exists():
+        how = [f"LaTeX in `src/{main}`"] if main else []
         how += ["MathML alttext in `paper.html`, kept as `$...$` in `paper.md`"] if (d / "paper.html").exists() else []
         lines.append("- fidelity: exact (" + "; ".join(how) + ")")
     elif state.get("pdf_only"):
         lines.append("- fidelity: lossy (PDF-only; `paper.md` is PDF text extraction)")
+    elif state.get("ps_only"):
+        lines.append("- fidelity: lossy (PostScript-only e-print; no LaTeX source)")
+    elif src.is_dir():
+        lines.append("- fidelity: unknown (`src/` has no LaTeX entry point and no HTML was fetched)")
     else:
         lines.append("- fidelity: unknown (no LaTeX source or HTML fetched)")
     lines.append("")

@@ -1,0 +1,90 @@
+{
+ "result": {
+  "query": "AlphaPROBE*",
+  "status": {
+   "@code": "200",
+   "text": "OK"
+  },
+  "time": {
+   "@unit": "msecs",
+   "text": "0.89"
+  },
+  "completions": {
+   "@total": "1",
+   "@computed": "1",
+   "@sent": "1",
+   "c": {
+    "@sc": "1",
+    "@dc": "1",
+    "@oc": "1",
+    "@id": "71914706",
+    "text": "alphaprobe"
+   }
+  },
+  "hits": {
+   "@total": "1",
+   "@computed": "1",
+   "@sent": "1",
+   "@first": "0",
+   "hit": [
+    {
+     "@score": "1",
+     "@id": "366056",
+     "info": {
+      "authors": {
+       "author": [
+        {
+         "@pid": "254/9326",
+         "text": "Taian Guo"
+        },
+        {
+         "@pid": "239/3363",
+         "text": "Haiyang Shen"
+        },
+        {
+         "@pid": "198/0850-2",
+         "text": "Junyu Luo 0002"
+        },
+        {
+         "@pid": "316/4997",
+         "text": "Binqi Chen"
+        },
+        {
+         "@pid": "227/5095",
+         "text": "Hongjun Ding"
+        },
+        {
+         "@pid": "99/6658",
+         "text": "Jinsheng Huang"
+        },
+        {
+         "@pid": "217/2275",
+         "text": "Luchen Liu"
+        },
+        {
+         "@pid": "75/7811-2",
+         "text": "Yun Ma 0002"
+        },
+        {
+         "@pid": "73/1844-4",
+         "text": "Ming Zhang 0004"
+        }
+       ]
+      },
+      "title": "AlphaPROBE: Alpha Mining via Principled Retrieval and On-graph biased evolution.",
+      "venue": "CoRR",
+      "volume": "abs/2602.11917",
+      "year": "2026",
+      "type": "Informal and Other Publications",
+      "access": "open",
+      "key": "journals/corr/abs-2602-11917",
+      "doi": "10.48550/ARXIV.2602.11917",
+      "ee": "https://doi.org/10.48550/arXiv.2602.11917",
+      "url": "https://dblp.org/rec/journals/corr/abs-2602-11917"
+     },
+     "url": "URL#366056"
+    }
+   ]
+  }
+ }
+}

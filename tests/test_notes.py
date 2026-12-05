@@ -84,6 +84,17 @@ def test_stub_is_stub(tmp_path: Path):
     assert notes.is_stub({"key": "guo-2026-alphaprobe"})
 
 
+def test_cli_fields_published_version():
+    meta = META | {"year": 2027, "venue": "Proc. ACM Program. Lang.", "doi": "10.1145/3434304",
+                   "vor": {"doi": "10.1145/3434304", "ra": "Crossref", "venue": "Proc. ACM Program. Lang."}}
+    f = notes.cli_fields(meta)
+    assert (f["year"], f["venue"], f["doi"]) == (2027, "Proc. ACM Program. Lang.", "10.1145/3434304")
+    ssrn = {"id": "ssrn:5774302", "title": "DNA", "authors": ["Bao Bui-Quang"], "year": 2025, "type": "misc",
+            "venue": "SSRN", "doi": "10.2139/ssrn.5774302", "url": "https://papers.ssrn.com/x"}
+    assert notes.cli_fields(ssrn) == {"type": "paper", "title": "DNA", "authors": ["Bui-Quang"], "year": 2025,
+                                      "venue": "SSRN", "doi": "10.2139/ssrn.5774302", "url": "https://papers.ssrn.com/x"}
+
+
 def test_sync_fields_only_touches_cli_fields(tmp_path: Path):
     p = tmp_path / "NOTES.md"
     agent = {"key": "guo-2026-alphaprobe", "summary": "Real summary.\n", "tags": ["x"], "notes_for": "v1"}

@@ -1,0 +1,22 @@
+{
+  "name": "refpipe",
+  "owner": {
+    "name": "0x0f0f0f",
+    "email": ""
+  },
+  "metadata": {
+    "description": "refpipe: a local, version-pinned library of papers and repos for coding agents.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "refpipe",
+      "description": "Consult and grow a project's references/ library with the refpipe CLI: ingest arXiv, DOI, SSRN and PDF papers, vendor pinned repos, write shared and project notes, batch ingests.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/refpipe"
+      ]
+    }
+  ]
+}

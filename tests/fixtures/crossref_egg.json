@@ -1,0 +1,84 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message": {
+  "publisher": "Association for Computing Machinery (ACM)",
+  "issue": "POPL",
+  "license": [
+   {
+    "start": {
+     "date-parts": [
+      [
+       2021,
+       1,
+       4
+      ]
+     ],
+     "date-time": "2021-01-04T00:00:00Z",
+     "timestamp": 1609718400000
+    },
+    "content-version": "vor",
+    "delay-in-days": 0,
+    "URL": "https://creativecommons.org/licenses/by/4.0/"
+   }
+  ],
+  "short-container-title": [
+   "Proc. ACM Program. Lang."
+  ],
+  "DOI": "10.1145/3434304",
+  "type": "journal-article",
+  "page": "1-29",
+  "title": [
+   "egg: Fast and extensible equality saturation"
+  ],
+  "volume": "5",
+  "author": [
+   {
+    "given": "Max",
+    "family": "Willsey"
+   },
+   {
+    "given": "Chandrakana",
+    "family": "Nandi"
+   },
+   {
+    "given": "Yisu Remy",
+    "family": "Wang"
+   },
+   {
+    "given": "Oliver",
+    "family": "Flatt"
+   },
+   {
+    "given": "Zachary",
+    "family": "Tatlock"
+   },
+   {
+    "given": "Pavel",
+    "family": "Panchekha"
+   }
+  ],
+  "container-title": [
+   "Proceedings of the ACM on Programming Languages"
+  ],
+  "issued": {
+   "date-parts": [
+    [
+     2021,
+     1,
+     4
+    ]
+   ]
+  },
+  "relation": {
+   "has-preprint": [
+    {
+     "id-type": "doi",
+     "id": "10.48550/arXiv.2004.03082",
+     "asserted-by": "subject"
+    }
+   ]
+  },
+  "abstract": "<jats:p>Publisher abstract, not CC0.</jats:p>"
+ }
+}

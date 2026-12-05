@@ -98,7 +98,8 @@ def surname(name: str) -> str:
 
 
 def cli_fields(meta: dict) -> dict:
-    arxiv = meta.get("arxiv", {})
+    """NOTES.md's refpipe-owned fields from meta.toml: year, venue and doi of the published version when known."""
+    arxiv, vor = meta.get("arxiv", {}), meta.get("vor", {})
     ident = meta["id"]
     out = {
         "type": NOTE_TYPES.get(meta.get("type", ""), "paper"),
@@ -106,11 +107,11 @@ def cli_fields(meta: dict) -> dict:
         "authors": [surname(a) for a in meta["authors"]],
         "year": meta["year"],
     }
-    if venue := meta.get("venue") or arxiv.get("journal_ref"):
+    if venue := meta.get("venue") or vor.get("venue") or arxiv.get("journal_ref"):
         out["venue"] = venue
     if ident.startswith("arxiv:"):
         out["arxiv"] = ident.removeprefix("arxiv:")
-    if doi := meta.get("doi") or arxiv.get("doi"):
+    if doi := meta.get("doi") or vor.get("doi") or arxiv.get("doi"):
         out["doi"] = doi
     if ident.startswith("arxiv:"):
         out["url"] = f"https://arxiv.org/abs/{out['arxiv']}"

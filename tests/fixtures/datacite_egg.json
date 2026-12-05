@@ -1,0 +1,80 @@
+{
+ "data": {
+  "id": "10.48550/arxiv.2004.03082",
+  "type": "dois",
+  "attributes": {
+   "doi": "10.48550/arxiv.2004.03082",
+   "creators": [
+    {
+     "name": "Willsey, Max",
+     "nameType": "Personal",
+     "givenName": "Max",
+     "familyName": "Willsey"
+    },
+    {
+     "name": "Nandi, Chandrakana",
+     "nameType": "Personal",
+     "givenName": "Chandrakana",
+     "familyName": "Nandi"
+    },
+    {
+     "name": "Wang, Yisu Remy",
+     "nameType": "Personal",
+     "givenName": "Yisu Remy",
+     "familyName": "Wang"
+    },
+    {
+     "name": "Flatt, Oliver",
+     "nameType": "Personal",
+     "givenName": "Oliver",
+     "familyName": "Flatt"
+    },
+    {
+     "name": "Tatlock, Zachary",
+     "nameType": "Personal",
+     "givenName": "Zachary",
+     "familyName": "Tatlock"
+    },
+    {
+     "name": "Panchekha, Pavel",
+     "nameType": "Personal",
+     "givenName": "Pavel",
+     "familyName": "Panchekha"
+    }
+   ],
+   "titles": [
+    {
+     "title": "egg: Fast and Extensible Equality Saturation"
+    }
+   ],
+   "publisher": "arXiv",
+   "publicationYear": 2020,
+   "types": {
+    "ris": "RPRT",
+    "bibtex": "article",
+    "citeproc": "article-journal",
+    "schemaOrg": "ScholarlyArticle",
+    "resourceType": "Article",
+    "resourceTypeGeneral": "Text"
+   },
+   "container": {},
+   "relatedIdentifiers": [
+    {
+     "relationType": "IsVersionOf",
+     "relatedIdentifier": "10.1145/3434304",
+     "relatedIdentifierType": "DOI"
+    }
+   ],
+   "rightsList": [
+    {
+     "rights": "Creative Commons Zero v1.0 Universal",
+     "rightsUri": "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+     "schemeUri": "https://spdx.org/licenses/",
+     "rightsIdentifier": "cc0-1.0",
+     "rightsIdentifierScheme": "SPDX"
+    }
+   ],
+   "url": "https://arxiv.org/abs/2004.03082"
+  }
+ }
+}

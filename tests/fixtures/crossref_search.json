@@ -1,0 +1,82 @@
+{
+ "status": "ok",
+ "message-type": "work-list",
+ "message": {
+  "items": [
+   {
+    "DOI": "10.52202/068431-0746",
+    "type": "proceedings-article",
+    "title": [
+     "End-To-End Symbolic Regression with Transformers"
+    ],
+    "author": [
+     {
+      "given": "Pierre-Alexandre",
+      "family": "Kamienny"
+     },
+     {
+      "given": "Stéphane",
+      "family": "D'Ascoli"
+     },
+     {
+      "given": "Guillaume",
+      "family": "Lample"
+     },
+     {
+      "given": "Francois",
+      "family": "Charton"
+     }
+    ],
+    "container-title": [
+     "Advances in Neural Information Processing Systems 35"
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2022
+      ]
+     ]
+    }
+   },
+   {
+    "DOI": "10.1109/access.2024.3374649",
+    "type": "journal-article",
+    "title": [
+     "SymFormer: End-to-End Symbolic Regression Using Transformer-Based Architecture"
+    ],
+    "author": [
+     {
+      "given": "Martin",
+      "family": "Vastl"
+     },
+     {
+      "given": "Jonáš",
+      "family": "Kulhánek"
+     },
+     {
+      "given": "Jiří",
+      "family": "Kubalík"
+     },
+     {
+      "given": "Erik",
+      "family": "Derner"
+     },
+     {
+      "given": "Robert",
+      "family": "Babuška"
+     }
+    ],
+    "container-title": [
+     "IEEE Access"
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2024
+      ]
+     ]
+    }
+   }
+  ]
+ }
+}

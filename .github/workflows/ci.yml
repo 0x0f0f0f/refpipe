@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: poppler (pdftoppm, for refpipe render)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install poppler; else sudo apt-get install -y poppler-utils; fi
+      - run: git config --global user.email ci@example.org && git config --global user.name ci
+      - run: uv run pytest tests -q

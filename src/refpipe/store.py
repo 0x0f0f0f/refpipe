@@ -18,8 +18,10 @@ from .ids import Ref
 DEFAULT_LAYERS = ("src", "html", "md")  # optional: "pdf", "alphaxiv"
 MATERIALIZE_MODES = ("clone", "symlink", "hardlink", "copy")
 
-# Tracked in the store's git: notes, metadata and provenance everywhere, plus owner-supplied PDFs
-# (they cannot be re-fetched). Fetched layers stay ignored; `refpipe sync` restores them.
+# Tracked in the store's git: notes, metadata and provenance everywhere, plus entry-level PDFs (owner-supplied or
+# from a landing page; SSRN and paywalls cannot be re-fetched) and shared attachments. Fetched layers stay ignored;
+# `refpipe sync` restores them. Repo checkouts (`repos/<host>/<owner>/<repo>/<sha>/`) hold their own `.git`, so
+# they are ignored as directories, never added as embedded repositories.
 STORE_GITIGNORE = """\
 *
 !*/
@@ -30,9 +32,12 @@ STORE_GITIGNORE = """\
 !/papers/*/*/meta.toml
 !/papers/*/*/meta/*
 !/papers/*/*/v*/SOURCE.md
-!/papers/file/*/SOURCE.md
-!/papers/file/*/paper.pdf
+!/papers/*/*/SOURCE.md
+!/papers/*/*/paper.pdf
+!/papers/*/*/extra/**
 !/repos/*/*/*/NOTES.md
+!/repos/*/*/*/meta.toml
+/repos/*/*/*/*/
 /locks/
 """
 
@@ -69,11 +74,12 @@ class Store:
         return self.home / ref.entry_path()
 
     def layers(self, ref: Ref) -> Path:
-        """Directory holding the fetched layers: `v<N>/` for arXiv, the entry itself for files."""
-        if ref.kind == "arxiv":
+        """Directory holding the fetched layers: `v<N>/` for arXiv, `<sha>/` (a checkout) for git, the entry
+        itself for every other kind."""
+        if ref.kind in ("arxiv", "git"):
             if ref.version is None:
                 raise ValueError(f"{ref}: version not resolved")
-            return self.entry(ref) / f"v{ref.version}"
+            return self.entry(ref) / (f"v{ref.version}" if ref.kind == "arxiv" else str(ref.version))
         return self.entry(ref)
 
     def init(self) -> None:
