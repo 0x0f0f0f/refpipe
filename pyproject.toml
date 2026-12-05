@@ -1,0 +1,29 @@
+[project]
+name = "refpipe"
+version = "0.1.0"
+description = "One reference store per machine; papers and repos as real files in each project's references/ for coding agents."
+authors = [
+    { name = "Alessandro", email = "17289614+0x0f0f0f@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.5.1",
+    "httpx>=0.29.0",
+    "lxml>=6.2.1",
+    "pyyaml>=6.0.4",
+    "tomlkit>=0.15.3",
+    "xberg==1.5.5",
+]
+license = "MIT"
+
+[project.scripts]
+refpipe = "refpipe.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.3,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

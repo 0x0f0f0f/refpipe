@@ -1,0 +1,109 @@
+# Evidence: agentic grep/filesystem vs vector RAG vs MCP tools; paper-use benchmarks
+
+Compiled 2026-12-05. Every row links its primary source. Repo stats come from the GitHub API on 2026-12-05. A number marked *(derived)* is computed from figures in the source.
+
+## A. Retrieval interface for agents: grep/filesystem vs embeddings vs MCP/tools
+
+| # | Source (date) | Setup | Number | Link | Caveat |
+|---|---|---|---|---|---|
+| 1 | Boris Cherny (Claude Code lead), X post (Jan 31 2026) | Early Claude Code used RAG + a local vector DB | No number. Says "agentic search generally works better" and is simpler; avoids security, privacy, staleness and reliability problems | https://x.com/bcherny/status/2017824286489383315 (the slide is reproduced on https://ai.engineer/talks/zKk7sDMGDEQ-benchmarking-semantic-code-retrieval-on-claude) | Anecdotal; no published eval |
+| 2 | Pragmatic Engineer interview with Cherny (2026) | Team tried local vector DBs and recursive model-based indexing | Qualitative: "Plain glob and grep, driven by the model, beat everything" | https://newsletter.pragmaticengineer.com/p/building-claude-code-with-boris-cherny | Paraphrase by the interviewer; no numbers |
+| 3 | Anthropic, "Effective context engineering for AI agents" (Sep 29 2025) | Design guidance | No number. Recommends "just in time" retrieval: keep lightweight identifiers (file paths, links) and load content at runtime. Claude Code is hybrid: CLAUDE.md is loaded up front, glob/grep retrieve just in time, "bypassing … stale indexing" | https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents | Notes hybrid may suit less dynamic content (legal/finance) |
+| 4 | Anthropic, "Code execution with MCP" (Nov 4 2025) | Agent finds MCP tools as files on disk and loads only the definitions it needs, instead of loading every tool definition up front | 150,000 → 2,000 tokens (−98.7%) | https://www.anthropic.com/engineering/code-execution-with-mcp | Single illustrative workflow |
+| 5 | Cursor, "Improving agent with semantic search" (Nov 6 2025) | Cursor Context Bench, same models with vs without semantic search on top of grep; online A/B test | +12.5% avg answer accuracy (6.5% GPT-5 to 23.5% Composer); code retention +0.3% (+2.6% on repos ≥1,000 files); −2.2% dissatisfied follow-ups | https://cursor.com/blog/semsearch | Internal benchmark. Relative gains. Custom embedding model trained on agent traces. **Superseded by row 6** |
+| 6 | Cursor staff, forum (Jul 21 and Aug 5 2026) + Cursor docs | Cursor removed its semantic-search tool | "models got very good at grep / indexed search, so the older dedicated semantic search path was … no longer helping in a meaningful way". Agents now use **Instant Grep** (a local trigram regex index) plus file reads. Docs: "does not store embeddings of your codebase for search" | https://forum.cursor.com/t/semantic-search-isn-t-being-used-isn-t-in-agent-toolset/164656/9 · https://forum.cursor.com/t/codebase-indexing-not-working-in-v-3-12-onwards/167527/7 · https://cursor.com/docs/agent/tools/search | No new eval published. Motivation for the index: ripgrep calls of >15 s on monorepos (https://cursor.com/blog/fast-regex-search, Mar 23 2026) |
+| 7 | turbopuffer talk (AI Engineer EU, Apr 2026) | Claude Code on 50 ContextBench tasks: stock / 50-line windowed reads / windowed + vector search tool | File precision 65% (stock) → 87% (windowed + semantic). Off-target reads fell from ~1/3 to ~1/5 (windowed only) to ~1/8 (with semantic). File recall was **highest for stock Claude Code**. Example trace: 6,314 tokens (grep) vs 424 (index) | https://ai.engineer/talks/zKk7sDMGDEQ-benchmarking-semantic-code-retrieval-on-claude | Vendor (vector DB). Measures retrieval, not task success. Windowing alone explains part of the gain |
+| 8 | mixedbread mgrep README (repo pushed 2026-04-25; 4,446★; Apache-2.0) | Claude Code + mgrep vs grep, 50 QA tasks | ~2× fewer tokens "at similar or better judged quality" | https://github.com/mixedbread-ai/mgrep | Vendor; LLM-judge win rate; few details |
+| 9 | LightOn ColGrep-Agent-2B, HF blog (Oct 12 2026) | Claude Code (Sonnet 5.5), 52 code-search questions × 3 runs × 4 setups = 624 sessions, repos created in 2026 | Tokens/question 142k (grep) → 93k (−34.3%, CI 28–40). Cost 7.3¢ → 4.4¢. Correct: grep 83.3% vs 80.8% (n.s.). **Time 13.0 s → 21.6 s**. "Balanced" setup: 83.3% correct, −21% tokens | https://huggingface.co/blog/lightonai/colgrep-agent · https://github.com/lightonai/next-plaid (628★, Apache-2.0) | Vendor. Code search only, not end-to-end coding. The local 2B model's tokens are not counted |
+| 10 | Vercel, "We removed 80% of our agent's tools" (Dec 22 2025) | d0 text-to-SQL: 17 specialised tools → bash over Cube semantic-layer YAML/MD files, Claude Opus 4.5, 5 queries | Success 80% → 100%; 274.8 s → 77.4 s (3.5×); ~102k → ~61k tokens (−37%); ~12 → ~7 steps | https://vercel.com/blog/we-removed-80-percent-of-our-agents-tools | n=5. Vercel says it worked only because the files were already good documentation |
+| 11 | Vercel, "Build knowledge agents without embeddings" (Mar 2026) | Sales-call summarisation agent: vector pipeline replaced by filesystem + bash | ~$1.00 → ~$0.25 per call; "output quality improved" | https://vercel.com/blog/build-knowledge-agents-without-embeddings | No quality metric published |
+| 12 | Letta, "Is a filesystem all you need?" (Aug 12 2025) | LoCoMo; GPT-4o-mini agent with grep, search_files (vector) and open/close over a file holding the conversation | 74.0% vs Mem0's reported best of 68.5% | https://www.letta.com/blog/benchmarking-ai-agent-memory/ | Agent also had semantic search_files, so this is not grep-only. Conversational memory, not documents |
+| 13 | LlamaIndex, "Did filesystem tools kill vector search?" (Jan 13 2026) | 5 arXiv PDFs, 5 questions; fs-explorer (Gemini 3 Flash) vs hybrid RAG (top-1 chunk) | Correctness 8.4 vs 6.4; relevance 9.6 vs 8.0; latency 11.17 s vs 7.36 s (RAG faster). At 100 and 1,000 abstracts, RAG won on speed and slightly on correctness | https://www.llamaindex.ai/blog/did-filesystem-tools-kill-vector-search · https://github.com/run-llama/fs-explorer | n=5, LLM judge. The RAG baseline (top-1 chunk) is weak |
+| 14 | arXiv 2605.15184 "Is Grep All You Need?" (May 2026) | LongMemEval, 116 questions; grep vs vector; custom harness plus Claude Code, Codex and Gemini CLI | Codex/GPT-5.4: 93.1% inline grep vs 75.9% inline vector. Opus 4.6: 93.1% (Chronos) vs 76.7% (Claude Code), so the **harness moves the score as much as the retriever**. With file-delivered (programmatic) results, vector wins 5 of 10 pairs; Codex grep falls 93.1 → 55.2% | https://arxiv.org/abs/2605.15184 | Memory QA, not code or papers |
+| 15 | arXiv 2605.05242 "Direct Corpus Interaction" (May 2026) | Claude Code-style agent (Sonnet 4.6) using bash/grep over the raw BrowseComp-Plus corpus (100K docs), no index | Beats GPT-5 + Qwen3-Embedding-8B (71.7%) by +8.3 pts (≈80.0%, derived). NDCG@10 68.5 vs 47.0 (best reranker) on BRIGHT/BEIR. **Scaling:** at 200K docs, tool calls 38.5 → 86.9 and accuracy −13.6 pts; at 400K docs, 37.5% accuracy and 122 calls | https://arxiv.org/abs/2605.05242 | Strong evidence for grep at ~100K docs and of degradation as the corpus grows |
+| 16 | BrowseComp-Plus, arXiv 2508.06600 (Aug 2025; ACL 2026) | Fixed 100K-doc corpus; swap retriever under the same LLM | GPT-5: 55.9% with BM25 → 70.1% with Qwen3-Embedding-8B, with fewer search calls | https://arxiv.org/abs/2508.06600 · https://huggingface.co/datasets/Tevatron/BrowseComp-Plus-results | Retriever exposed as a top-k search API (not grep). Row 15 is the counterpoint |
+| 17 | arXiv 2608.01507 "Deep Agentic Search … SWE-QA" (Aug 2026) | Repo-level code QA, 4 models; vector-index semantic search vs grep-by-subagent ("deep agentic search") | 65.2% vs 46.2% pass rate; semantic search was cheaper (<½ cost per correct answer); 41.8% of subagent failures happened at the planner→subagent hand-off | https://arxiv.org/abs/2608.01507 | Penalises the **subagent hand-off** rather than grep itself |
+| 18 | arXiv 2611.20455 "Embeddings vs Grep" (Nov 2026) | Repo-Premium: 91 repos, PRs 2022–2026, fair BM25 baseline | The dense advantage comes from evaluation choices (BM25 on chunks, tests counted as relevant) and queries that lack the code's identifiers. With LLM-written identifiers added to the query ("generate-then-grep"), BM25 matches dense in every Python pool | https://arxiv.org/abs/2611.20455 | File ranking, not agent loop |
+| 19 | arXiv 2607.24882 Agent Retrieval Bench (Jul 2026) | 427 samples, 25 repos; lexical / RepoMap / embeddings / logged agents | No family dominates. Logged agent trajectories **miss every gold file on 27–35%** of samples | https://arxiv.org/abs/2607.24882 | File-level retrieval only |
+| 20 | arXiv 2602.05892 ContextBench (Feb 2026) | 1,136 tasks, 66 repos, human gold contexts; 4 LLMs × 5 agents | Sophisticated scaffolding gives "only marginal gains" in context retrieval; agents favour recall over precision | https://arxiv.org/abs/2602.05892 | Process metric |
+| 21 | Scalekit mcp-vs-cli-benchmark (2026; 10★) | Sonnet 4, 5 GitHub tasks, gh CLI vs GitHub MCP | MCP used 1.3×–80× more tokens (e.g. 4,998 vs 400,013); 100% completion for both | https://github.com/scalekit-inc/mcp-vs-cli-benchmark | Single run |
+| 22 | OpenRouter, "MCP vs CLI vs Skills" (Nov 11 2026) | One GitHub task, 3 runs, medians | Sonnet 5.5: CLI 1,421 / skill 3,315 / MCP (46 tools) 59,417 / MCP (91 tools) 101,351 input tokens. The 46 tool definitions alone cost 19,436 tokens per request. Capping results cut MCP to 5,357 | https://openrouter.ai/blog/insights/mcp-vs-cli-vs-skills | n=1 task; vendor sells Tool Search |
+| 23 | arXiv 2608.08654 "Scaffolding matters more than the interface" (Aug 2026) | 7 scaffolds × 5 models, one 6-op git task, completion verified against repo state | CLI-only scaffolds were 5–28× cheaper. Paired MCP/CLI cost ratios ranged **0.43×–29×**. Spend on failed runs: 12.9% (MCP) vs 2.2% (CLI). Agents often ignored their assigned interface | https://arxiv.org/abs/2608.08654 | One task |
+| 24 | edgar.tools benchmark (Jun 12 2026) | SEC research, Sonnet 4.6, 3 scenarios × 3 reps; domain MCP tools vs hosted web search + code execution | Web search used 10–21× more tokens and was 4–7× slower; correctness 7.9–9.1 (MCP) vs 2.3–4.2 (web) out of 10; one web run used 110 calls and 2.7M tokens | https://www.edgar.tools/blog/mcp-token-efficiency-benchmark | Vendor; LLM judge. Still the closest public analogue to "curated corpus vs web search" |
+| 25 | Manus, "Context Engineering … Lessons from Building Manus" (Jul 18 2025) | Production agent | Input:output ratio ~100:1. Cached input $0.30/MTok vs $3 uncached (10×). File system used as "the ultimate context", with restorable compression (keep the path or URL, drop the content) | https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus | Design guidance; only the cost numbers are quantitative |
+| 26 | Augment Code, Context Engine MCP launch (Feb 2026) | Agents with vs without Augment's semantic Context Engine via MCP | "70%+" quality gain; Claude Code + Opus 4.5 +80%; Cursor + Opus 4.5 +71% | https://www.augmentcode.com/blog/context-engine-mcp-now-live | Vendor; LLM-judged "quality" dimensions |
+| 27 | Augment, "Auggie beats Claude Code" (May 2026) | Terminal-Bench 2.0, Opus 4.7 | 67.4% vs 66.3% pass rate at ~33% lower cost | https://www.augmentcode.com/blog/auggie-beats-claude-code-on-cost-and-quality | Vendor; harness differs, not just retrieval |
+| 28 | Cline, "Why Cline doesn't index your codebase" (May 27 2025) | Design rationale | No number. Argues chunking breaks code logic, indexes go stale, and indexing raises security issues | https://cline.bot/blog/why-cline-doesnt-index-your-codebase-and-why-thats-a-good-thing | Opinion |
+
+Local search tools agents can call (no published agent benchmark found unless noted):
+- tobi/qmd: 31,862★, MIT, pushed 2026-11-20. Local BM25 + vector + LLM rerank (GGUF) over markdown; CLI and MCP. https://github.com/tobi/qmd
+- BeaconBay/ck: 1,774★, Apache-2.0, pushed 2026-12-03. Semantic/hybrid grep; MCP server. https://github.com/BeaconBay/ck
+- run-llama/semtools: 1,892★, MIT, pushed 2026-12-05. Parse + semantic search CLI for documents. https://github.com/run-llama/semtools
+- turbopuffer/turbogrep: 22★. https://github.com/turbopuffer/turbogrep
+
+## B. Benchmarks where agents must read or use scientific papers
+
+| # | Benchmark (date) | How papers are given | Headline number | Link | Note for the user |
+|---|---|---|---|---|---|
+| B1 | PaperBench, OpenAI (Apr 2025; ICML 2025) | Agent workdir contains **the paper in PDF and Markdown**, plus an addendum. Internet allowed | Best agent (Claude 3.5 Sonnet New) scored 21.0% average replication; 8,316 rubric leaves; ML-PhD best@3 scored 41.4% on a subset | https://arxiv.org/abs/2504.01848 · https://github.com/openai/frontier-evals/tree/main/project/paperbench | Same idea as the user's: local files plus grep/read. No LaTeX source |
+| B2 | ResearchCodeBench (Jun 2025) | **LaTeX source via latexpand when available on arXiv; otherwise Mistral-OCR Markdown** | 212 tasks; best Gemini-2.5-Pro 37.3%, o3-high 32.3% | https://arxiv.org/abs/2506.02314 | Validates the user's LaTeX > OCR preference, but does not ablate it |
+| B3 | SciReplicate-Bench (Mar 2025) | Algorithm given as **LaTeX snippet** + paper and cited references + repo | 100 tasks / 36 papers; best 39% execution accuracy | https://arxiv.org/abs/2504.00255 | Missing or inconsistent algorithm descriptions were the main failure |
+| B4 | Paper2Code / PaperCoder (Apr 2025; ICLR 2026) | PDF → JSON via s2orc-doc2json/GROBID ("all paper PDFs" in experiments); LaTeX input optional | Reports gains on PaperBench (see paper) | https://arxiv.org/abs/2504.17192 · https://github.com/going-doer/Paper2Code (5,051★) | GROBID ranks last (5.70/10) on formula fidelity (row B9) |
+| B5 | CORE-Bench (Sep 2024) | Paper + code + data capsule | 270 tasks / 90 papers; best agent 21% on the hardest level (GPT-4o era) | https://arxiv.org/abs/2409.11363 | Reproduces runs; reading papers matters less |
+| B6 | LitQA2 / PaperQA2, FutureHouse (Sep 2024) | Agentic RAG over full-text PDFs (GROBID parses), citation traversal | Precision 85.2%, accuracy 66.0%, ~14.5 papers parsed per question; old PaperQA 36.7% accuracy; claims to match or beat experts | https://arxiv.org/abs/2409.13740 · https://github.com/Future-House/paper-qa (9,740★, pushed 2026-11-30) | Discovery + reading; vector-heavy |
+| B7 | OpenScholar / ScholarQABench (Nov 2024) | RAG over 45M open-access papers | 2,967 queries. OpenScholar-8B beats GPT-4o by +5% and PaperQA2 by +7% correctness; GPT-4o fabricates citations 78–90% of the time | https://arxiv.org/abs/2411.14199 · https://github.com/AkariAsai/OpenScholar (1,700★, last push 2025-08) | Shows a closed-book LLM is not a substitute for a reference store |
+| B8 | LitSearch (Jul 2024) | Retrieval over ML/NLP papers | 597 queries; dense beats BM25 by **24.8 pts recall@5**; Google Search trails best dense by up to 32 pts | https://arxiv.org/abs/2407.18940 | **Discovery** of unknown papers favours dense retrieval. The user's system assumes papers are already chosen |
+| B9 | PDF formula-extraction benchmark, arXiv 2512.09874 (Dec 2025) | 100 synthetic PDFs, 2,000+ formulas, LaTeX ground truth, LLM-judge (r=0.78 with humans) | Qwen3-VL 9.76, Gemini 3 Pro 9.75, Mathpix 9.64, MinerU2.5 9.17, LlamaParse 8.14, PyPDF 7.69, PyMuPDF4LLM 6.67, GROBID 5.70 (out of 10) | https://arxiv.org/abs/2512.09874 | Plain text extractors lose most on math. Kreuzberg was not tested |
+| B10 | From PDF to RAG-Ready, arXiv 2604.04948 (Mar 2026) | 36 Portuguese docs, 50 questions, 21 pipelines | Naive PDFLoader 86.2%, hand-curated Markdown 91.3%, Docling with hierarchy 94.1% | https://arxiv.org/abs/2604.04948 | Preprocessing quality dominates the result; not math-heavy |
+| B11 | IRPAPERS, arXiv 2602.17687 (Feb 2026) | 166 papers, page image vs OCR text | QA alignment: text-RAG 0.82 vs image-RAG 0.71. Text retrieval R@5 78%; hybrid text+image R@5 81% | https://arxiv.org/abs/2602.17687 | Text beats page images for QA |
+| B12 | ArXivDoc, arXiv 2604.18508 (Apr 2026) | Benchmark built **from LaTeX sources** | Text representations are most effective, even for figure queries; page-as-image is consistently worse | https://arxiv.org/abs/2604.18508 | Retrieval only |
+| B13 | SciDocBench, arXiv 2609.05141 (Sep 2026) | 124 expert questions × {images-first, Markdown-interleaved} | Best Claude-Opus-5 scores 62.6/100; reports gaps in robustness to document representation | https://arxiv.org/abs/2609.05141 | No LaTeX-source arm |
+| B14 | AI-Friendly LaTeX, arXiv 2605.22923 (May 2026) | Method paper | No accuracy number. Argues LaTeX source beats PDF for math RAG once macros and cross-references are resolved | https://arxiv.org/abs/2605.22923 | Supporting argument only |
+
+**LaTeX source vs PDF text, direct evidence:** I found **no** controlled study that holds the task fixed and compares LaTeX source vs PDF-extracted text on LLM accuracy for math or implementation. The closest evidence is indirect:
+- Parser fidelity on formulas: B9 shows a 5.70–9.76 spread across parsers.
+- Benchmark builders choose LaTeX first (B2, B3, B12).
+- Downstream QA is sensitive to preprocessing (B10).
+
+## C. Gap
+
+None of the benchmarks I found compares, on the same paper-grounded tasks, an agent with (a) a curated local `references/` corpus of LaTeX/MD files plus NOTES via grep/read, (b) web search, and (c) MCP paper tools (arXiv/alphaXiv/Semantic Scholar/PaperQA), while measuring correctness, tool calls, tokens and wall time.
+- The nearest analogues are row 24 (domain tools vs web, SEC domain), row 15 (grep vs a retriever over a fixed corpus), B1 (PaperBench gives local PDF+MD but has no ablation), and LitSearch (discovery only).
+- The source-format question (LaTeX vs HTML vs OCR'd PDF) is also unmeasured downstream.
+
+**Sketch of "RefBench" (what the user could build):**
+1. Corpus: 30–50 papers already in the user's repos, each with LaTeX `src/`, arXiv HTML, alphaXiv MD, Kreuzberg PDF text and NOTES.md.
+2. Tasks (~100, auto-gradable):
+   - Equation or hyperparameter lookup (exact match).
+   - "Implement eq. N / Algorithm K" with hidden unit tests (in the style of ResearchCodeBench/SciReplicate).
+   - Cross-paper comparison questions (rubric graded).
+   - "Which paper should I consult for X" (tests `consult_for` routing).
+   - 10% unanswerable tasks to test abstention.
+3. Arms, holding model, harness and prompt fixed:
+   - A1: local `references/` via grep/read (INDEX.md + NOTES).
+   - A2: A1 without NOTES/INDEX (ablation).
+   - A3: the same files behind qmd/ck hybrid search (MCP or CLI).
+   - A4: web search only.
+   - A5: MCP paper tools (arXiv/alphaXiv/PaperQA2).
+   - A6: closed-book.
+4. Format ablation inside A1: LaTeX vs HTML vs alphaXiv MD vs Kreuzberg text (one at a time).
+5. Metrics per run:
+   - Correctness (tests pass, exact match, or blind LLM judge).
+   - Tool calls, input/output and cached tokens, $ cost, wall time.
+   - Files read vs gold files (precision/recall, ContextBench-style).
+   - Hallucinated citations.
+6. Protocol: 3 seeds × 2–3 models (Claude, GPT, open model), at least 2 harnesses (Claude Code, Codex; row 14 shows the harness matters). Paired bootstrap CIs per task. Also report a dedup and scale curve: 50 → 500 → 5,000 papers in a shared cache, since row 15 shows grep degrades with corpus size.
+7. Release the harness and traces so others can reproduce the result. If the user's system wins, this benchmark is the strongest argument for the library or service.
+
+## What this means for the user
+
+1. The user's core claim has strong backing. Claude Code, Cline, Vercel, Manus, Letta, Cursor (which dropped embeddings in mid-2026) and the DCI and grep papers all find that agent-driven grep/read over good files matches or beats vector RAG.
+2. The caveat is equally consistent. Grep loses efficiency, and eventually accuracy, as the corpus grows (DCI: −13.6 pts at 2× docs, 37.5% at 4×). A shared global cache of thousands of papers needs an index layer: a hybrid BM25+vector tool such as qmd or ck, or at least the INDEX/`consult_for` routing.
+3. The well-designed results (rows 9, 15, 18) show index-assisted search mostly buys **fewer tokens**, not more correctness. Pitch it as a cost and latency win, not an accuracy one.
+4. Harness and output format move scores as much as the retriever does (rows 14, 23). Benchmark any claim across at least two agents.
+5. MCP has a measured token tax (row 22: 19k tokens of definitions; row 21: up to 80×). Shipping as a CLI plus files and a skill fits the evidence. Offer MCP only as an optional thin layer with tool search and capped outputs.
+6. Domain-curated stores beat web search by 10–21× on tokens with better correctness (row 24). That supports a hosted "pre-fetched, curated papers" service, as long as agents read the files locally.
+7. The LaTeX-first ordering matches what benchmark builders do (ResearchCodeBench, SciReplicate, ArXivDoc), and PDF parsers vary widely on formulas (GROBID 5.7 vs top 9.8). No downstream A/B exists yet, so measuring one is a publishable differentiator.
+8. Paper discovery is different from paper reading: dense retrieval beats BM25 by about 25 pts recall@5 on LitSearch. The user's system covers reading; discovery could come from existing tools such as PaperQA2 or OpenScholar.
+9. Dedup and a shared cache are the unclaimed niche. None of the tools above offers a cross-repo, content-addressed paper store with provenance plus LLM NOTES frontmatter.
+10. The most valuable next artifact is RefBench (section C). Without it, the user's "better with fewer calls" claim stands on vendor anecdotes; with it, the claim would lead launch messaging.
