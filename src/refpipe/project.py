@@ -35,6 +35,7 @@ GITIGNORE_BLOCK = """\
 # >>> refpipe: third-party text stays out of git; project notes stay in
 /references/*/*/*
 !/references/*/*/PROJECT.md
+!/references/web/*/NOTES.md
 /references/.refpipe-ledger.json
 /references/.refpipe.lock
 # <<< refpipe
@@ -52,6 +53,15 @@ remove with `refpipe rm`, never `rm`; fetch only with `refpipe add`; after editi
 <!-- <<< refpipe -->
 """
 HOOK_START, HOOK_END = "# >>> refpipe", "# <<< refpipe"
+# rg, omp, Claude Code and Codex honour `.ignore` over `.gitignore`: without this, the materialized files git ignores
+# would be invisible to every agent's search. HTML repeats paper.md and src/ with markup, so it stays out of searches.
+SEARCH_IGNORE = Path("references/.ignore")
+SEARCH_IGNORE_TEXT = """\
+# refpipe: search tools (rg, agents) see references/ although git ignores most of it
+!*
+# paper.md and src/ hold the same text and math as paper.html, without the markup
+*.html
+"""
 HOOK_BLOCK = f"{HOOK_START}\nrefpipe index --check || exit 1\n{HOOK_END}\n"
 
 
@@ -99,7 +109,12 @@ class Project:
             doc["refpipe"] = {"schema": 1, "materialize": mode}
             atomic_write(root / MANIFEST, tomlkit.dumps(doc))
         _ensure_block(root / ".gitignore", GITIGNORE_BLOCK, "# >>> refpipe", "# <<< refpipe")
-        _ensure_block(root / "AGENTS.md", AGENTS_BLOCK, "<!-- >>> refpipe -->", "<!-- <<< refpipe -->")
+        agents = root / "AGENTS.md"  # a repo with only CLAUDE.md gets the block there, not a second agent file
+        if not agents.exists() and (root / "CLAUDE.md").exists():
+            agents = root / "CLAUDE.md"
+        _ensure_block(agents, AGENTS_BLOCK, "<!-- >>> refpipe -->", "<!-- <<< refpipe -->")
+        if not (root / SEARCH_IGNORE).exists():
+            atomic_write(root / SEARCH_IGNORE, SEARCH_IGNORE_TEXT)
         return cls(root)
 
     @property

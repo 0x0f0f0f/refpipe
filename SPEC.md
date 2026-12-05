@@ -95,14 +95,17 @@ references/
     SOURCE.md src/ paper.html paper.md metadata.atom ...        ignored
     <anything else>   project-owned (e.g. ml4trading.md): refpipe never touches it
   repos/<name>.md     project notes on the repo                 tracked
-  repos/<name>/       materialized checkout, no .git            ignored
+  repos/<name>/       materialized checkout (no dot-paths) + shared NOTES.md   ignored
+  manual.bib          optional: hand-kept entries appended to the .bib   tracked
+  .ignore             lets search tools see what git ignores     tracked
   .refpipe-ledger.json  files refpipe put here, with NOTES.md hashes   ignored
 ```
 
 - The `.gitignore` block ignores `/references/*/*/*` and keeps `!/references/*/*/PROJECT.md`.
-- `refpipe init` writes that block and an AGENTS.md block between markers (opensrc's marker idea). `init --hook` also adds `refpipe index --check` to the project's pre-commit hook; it is off by default because some repos already have `.githooks`.
-- refpipe owns only the files it materialized, listed in the ledger. Every other file in an entry's folder belongs to the project; `sync` never deletes it. `refpipe attach <slug> FILE --shared` moves a file that belongs with the paper (an appendix, a companion README) into the store as an extra layer.
-- Other folders under `references/` (`notes/`, `web/` today) are left alone until `web:` entries land in v1.1.
+- `references/.ignore` holds `!*` and `*.html`. rg, omp, Claude Code and Codex honour `.ignore` over `.gitignore`, so the materialized files git ignores stay searchable (measured with rg and omp grep); arXiv HTML stays out of searches because `paper.md` and `src/` carry the same text without markup.
+- `refpipe init` writes those blocks, `.ignore`, and an AGENTS.md block between markers (opensrc's marker idea; AGENTS.md symlinked to CLAUDE.md is followed). `init --hook` also adds `refpipe index --check` to the project's pre-commit hook (honouring `core.hooksPath`); it is off by default because some repos already have `.githooks`.
+- refpipe owns only the files it materialized, listed in the ledger. It never overwrites or deletes any other file, and it keeps a NOTES.md edited in the project even when its entry leaves the manifest. `refpipe attach <slug> FILE --shared` moves a file that belongs with the paper (an appendix, a companion README) into the store's `extra/`; without `--shared` the file stays project-owned.
+- Other folders under `references/` (`notes/`, `web/` today) are left alone until `web:` entries land in v1.1; the `.gitignore` block keeps `references/web/*/NOTES.md` tracked meanwhile.
 
 ```toml
 # references/refpipe.toml
@@ -167,10 +170,10 @@ From the mined sessions (`docs/prior-art/SessionMiner.md` §2–5):
 ## Repos
 
 - Fetch an exact SHA: `git init`, `git fetch --depth 1 origin <sha>`, `git checkout --detach FETCH_HEAD`, then verify that `HEAD == sha` and rename `.partial` into place. A mismatch fails; there is no silent fallback (opensrc stores the default branch under a SHA-named directory: `OpensrcStudy.md`).
-- `refpipe add owner/repo@<ref>` resolves the ref with `git ls-remote`, which needs no GitHub REST API and no token. The manifest records the requested `ref` next to the SHA; `refpipe outdated` lists repos whose ref has moved and `refpipe upgrade <name>` re-pins one.
-- License: the LICENSE/COPYING file at that commit, mapped to SPDX, else `NOASSERTION`. It is recorded in the manifest.
-- An optional `paths` field gives a sparse checkout (mathlib4-sized repos).
-- Shared repo notes live in the store, one `NOTES.md` per repo (not per commit); project notes live in `references/repos/<name>.md`, so the upstream tree stays untouched.
+- `refpipe add owner/repo@<ref>` resolves the ref with `git ls-remote` (tags before branches, annotated tags peeled), which needs no GitHub REST API and no token; private repos use the git credential helper. The manifest records the requested `ref` next to the SHA; `refpipe outdated` lists repos whose ref has moved and `refpipe upgrade <name>` re-pins one.
+- License: the LICENSE/COPYING files at that commit, matched to SPDX by distinctive phrases (several licenses joined with `OR`), falling back to `pyproject.toml`/`Cargo.toml`, else `NOASSERTION`. It is recorded in the manifest.
+- `--paths a,b` gives a sparse checkout with `--filter=blob:none`: the listed paths plus every root-level file (LICENSE, README, manifests).
+- Shared repo notes live in the store, one `NOTES.md` per repo (not per commit), materialized as `references/repos/<name>/NOTES.md` (`NOTES.refpipe.md` when upstream has a root NOTES.md); project notes live in `references/repos/<name>.md`, so the upstream tree stays untouched. Dot-paths (`.git`, CI config) are not materialized.
 
 ## Notes: shared vs project
 
@@ -236,7 +239,8 @@ Tested on 2026-12-05, APFS, ripgrep, fd, and omp's `grep`/`glob` tools (`/tmp/re
   - DataCite uses a URL as the key;
   - dblp lowercases titles;
   - Semantic Scholar mangled 4 of 9 author names.
-- Keys come from the shared NOTES.md `key`.
+- Keys come from the shared NOTES.md `key`. A project may keep its own citation key with `[papers.<slug>.bib] key = "..."` (converted projects keep the keys their LaTeX already cites); such keys skip the `<surname>-<year>-<short>` format check.
+- `[refpipe] manual_bib = "manual.bib"` appends hand-kept entries (works the project cites without keeping them as references) verbatim; a key that clashes with a generated entry aborts.
 - The bib keeps ehypergraph `gen_bib.py`'s fail-loud rules:
   - no entry without a full author list;
   - no duplicate key, eprint or DOI;
@@ -250,7 +254,7 @@ Tested on 2026-12-05, APFS, ripgrep, fd, and omp's `grep`/`glob` tools (`/tmp/re
 | Command | Does |
 |---|---|
 | `refpipe init` | create `references/refpipe.toml`, the .gitignore block and the AGENTS.md marker block; register the project |
-| `refpipe add <input>... [--as SLUG] [--pdf FILE] [--layers ...] [--from-bib FILE]` | resolve, dedup, fetch into the store, add to the manifest, materialize |
+| `refpipe add <input>... [--as SLUG] [--group G] [--pdf FILE] [--meta K=V]... [--paths P,...] [--allow-large] [--from-bib FILE]` | resolve, dedup, fetch into the store, add to the manifest, materialize; free text prints arXiv title candidates instead; warns about stored papers with a similar title |
 | `refpipe rm <slug>` | drop an entry from the manifest and from `references/`; the store keeps it |
 | `refpipe sync [--offline] [--refresh]` | manifest → store (fetch what is missing; `--refresh` re-fetches and re-derives) → materialize → INDEX/bib |
 | `refpipe path <slug\|id>` | print the store path (`rg x $(refpipe path alphaprobe)`) |
@@ -269,7 +273,7 @@ Tested on 2026-12-05, APFS, ripgrep, fd, and omp's `grep`/`glob` tools (`/tmp/re
 | `refpipe doctor` | check that store and project share a volume (clonefile), git, the pinned xberg version, the user's email for Crossref, leftover `*.partial`, and warn about symlink mode |
 | `refpipe meta suggest <slug>` | print candidate DOIs from OpenAlex and Crossref search (dblp with `--dblp`); never writes |
 
-Every command takes `--json`.
+Every command takes `--json` (machine-readable result on stdout, warnings on stderr).
 
 ## Configuration
 
@@ -368,31 +372,32 @@ Won't: LLM summaries and `ask`, an MCP server, shadow libraries and publisher do
 
 ## Migration
 
-refpipe has no import command and no legacy layer: nothing is published yet, so each existing `references/` is converted directly, once, by a throwaway script and the skill.
-1. From each old folder, read the arXiv id (or the PDF and its front matter) and the slug, and write a batch file of `<input> <slug> [group]` lines.
-2. `refpipe add --batch` fetches every arXiv paper afresh, one request at a time. Owner PDFs and books go through `refpipe add FILE --meta …`, with the fields taken from the old front matter.
+refpipe has no import command and no legacy layer: nothing is published yet, so each existing `references/` was converted directly, once, by throwaway scripts and agents. Done for newresearch (233 entries), ehypergraph-experiments (127), metatheory-refresh (127), metatheory (88) and metaphysics (6); each repo's old `references/` sits beside it as `<repo>-references-old/`.
+1. From each old folder, read the arXiv id (or the DOI, SSRN id, landing URL, PDF and front matter) and the slug, and write a batch file of `<input> <slug> [group]` lines.
+2. `refpipe add --batch` fetches every arXiv paper afresh, one request at a time. Owner PDFs go through `refpipe add doi:/ssrn:/url:/FILE --pdf … --meta …`, with the fields taken from the old front matter; an unreachable landing page still makes an entry from `--meta` and `--pdf`.
 3. Copy the old NOTES.md bodies into the store's NOTES.md (agent-owned fields and body only) and the `consult_for` text into PROJECT.md. Duplicates across projects:
-   - the 32 whose copies are byte-identical move unchanged;
-   - for the 54 that diverged, the skill merges paper content into the shared NOTES.md and project text into each PROJECT.md, and asks when projects used different keys for one paper.
-4. Project-owned extras (`ml4trading.md`, `SELECTION.md`, `review.md`) stay in place.
-5. Repos (M2): the pins from ehypergraph's `repos.toml`; newresearch's submodule becomes a manifest entry.
-6. Order: newresearch (its `references/` is already out of git), then ehypergraph-experiments, then metatheory and metatheory-refresh. After converting each repo, stop tracking its full texts in git. History is rewritten only for a repo about to go public.
-7. Once refpipe 0.1 is on PyPI and newresearch is converted, `read-arxiv-paper` and `consult-references` leave research-engineering-skills, whose README then points to refpipe. Each repo's `.agents/skills` copies are replaced as it converts.
+   - copies that agree move unchanged;
+   - for the 99 that diverged, agents merged paper content into the shared NOTES.md and moved project remarks into each PROJECT.md ("Project notes carried over");
+   - different keys for one paper: the shared key follows `<surname>-<year>-<short>`, and every project keeps the key its documents cite through `[papers.<slug>.bib] key` (no citation rewritten). A project that cited one paper under two slugs keeps the second key as a `manual.bib` alias.
+4. Project-owned extras (`ml4trading.md`, `SELECTION.md`) stay in place; a captured review page belongs with the paper and went to the store with `attach --shared`. The old `book.md` of each newresearch book is a shared `extra/book.md`, so its line citations stay valid.
+5. Repos: the pins from ehypergraph's `repos.toml` for every family project; newresearch's submodule became a manifest entry. Web notes (nLab, blogs) stay under `references/web/` until `web:` entries (v1.1).
+6. After converting each repo, its full texts and checkouts are untracked (`git rm --cached`; the user commits). History is rewritten only for a repo about to go public.
+7. Each converted repo's `.agents/skills` copies of `read-arxiv-paper` and `consult-references` were replaced by `skills/refpipe`. Once refpipe 0.1 is on PyPI, the two skills leave research-engineering-skills, whose README then points to refpipe.
 
 ## Milestones
 
-- **M1:**
+- **M1 (done):**
   - arXiv and file entries; the store; arXiv downloads with their checks; the manifest; clonefile copies; INDEX.md and the .bib; `init`, `add`, `sync`, `path`, `index`.
   - Done when newresearch is converted (231 papers and 2 books) and `index --check` passes.
   - The xberg gate also has to pass: on 10 arXiv papers, `paper.md` has exactly one `$…$` for every `<math>`, keeps the section headings, and is at most twice the size of `alphaxiv.md`. If xberg fails it, HTML conversion switches to `html-to-markdown`; PDFs stay on xberg.
-- **M2:**
+- **M2 (done):**
   - repos;
-  - `status`, `promote`, `outdated`, `upgrade`, `diff`, `doctor`, `attach`, `rm`;
+  - `status`, `promote`, `outdated`, `upgrade`, `diff`, `doctor`, `attach`, `rm`, `audit`, `render`;
   - `url:`, `ssrn:` and `doi:` entries, with Crossref and DataCite;
   - `meta suggest`.
-- **M3:**
-  - the skill, `search`, `tags`, `--from-bib`, `--json`, `--refresh`, `init --hook`;
-  - converting ehypergraph and the metatheory repos.
+- **M3 (done):**
+  - the skill, `search`, `tags`, `--from-bib`, `--json`, `--refresh`, `init --hook`, `gc`;
+  - converting ehypergraph and the metatheory repos (metaphysics too; Metatheory.jl, a public upstream with one paper, stays as it is).
 - **M4:** refpipe 0.1 on PyPI, then the bundle's skills retire.
 
 ## Verification
@@ -430,7 +435,7 @@ refpipe has no import command and no legacy layer: nothing is published yet, so 
 | Q21 | owner-supplied PDFs tracked in the store's private git; ask above 20 MB; never in project repos |
 | Q22 | `url:` ids for DOI-less proceedings in v1; `web:` pages in v1.1 |
 | Q23 | v1: P1 `--from-bib`, P2 tags, P6 `upgrade`/`diff`, P10 repo `ref` + `outdated`, P12 notes provenance + references-are-data, P13 `rm`/`--json`/`--refresh`. Later: P3, P4, P5, P7, P8, P9, P11 |
-| Q24 | keys in the store, checked store-wide; slugs per project, defaulting to the first ingest's slug; migration asks when projects used different keys for one paper |
+| Q24 | keys in the store, checked store-wide; slugs per project, defaulting to the first ingest's slug; where projects used different keys for one paper, each keeps its own through `[papers.<slug>.bib] key` (decided during migration instead of asking: no citation needed rewriting) |
 | Q25 | refpipe commits to the store per command; pushing is manual |
 | Q26 | repo notes: shared NOTES.md per repo in the store, project notes in `references/repos/<name>.md`; PROJECT.md kept by a .gitignore exception |
 | Q27 | tags: free-form kebab-case, topic tags in NOTES.md, project tags in PROJECT.md; INDEX.md has a Tags column and a "By tag" list; `tags --audit` |

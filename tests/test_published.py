@@ -3,6 +3,7 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from test_convert import make_pdf
 
@@ -274,3 +275,22 @@ def test_suggest(tmp_path, web, monkeypatch):
     assert hit["title"] == "AlphaPROBE: Alpha Mining via Principled Retrieval and On-graph biased evolution"
     assert hit["authors"][2] == "Junyu Luo" and hit["year"] == 2026 and hit["venue"] == "CoRR"
     assert not list(tmp_path.iterdir())  # print-only: nothing written
+
+
+def test_fetch_url_unreachable_host_uses_meta_and_pdf(tmp_path, monkeypatch):
+    def down(url, lane, **kw):
+        raise httpx.ConnectError("[Errno 8] nodename nor servname provided, or not known")
+
+    monkeypatch.setattr(net, "get", down)
+    store, ref = Store(tmp_path / "store"), Ref("url", "http://www.tac.mta.ca/tac/reprints/articles/15/tr15.pdf")
+    with pytest.raises(FetchError, match="--meta"):
+        fetch_url(store, ref, email=EMAIL)
+    pdf = tmp_path / "tr15.pdf"
+    pdf.write_bytes(make_pdf(["Diagonal arguments"]))
+    manual = {"title": "Diagonal arguments and cartesian closed categories", "authors": ["F. William Lawvere"],
+              "year": 1969}
+    fetch_url(store, ref, email=EMAIL, pdf=pdf, manual=manual)
+    meta = tomllib.loads((store.entry(ref) / "meta.toml").read_text())
+    assert (meta["title"], meta["year"]) == (manual["title"], 1969)
+    assert (store.entry(ref) / "paper.pdf").exists()
+    assert "landing" in json.loads((store.entry(ref) / ".fetch.json").read_text())["unavailable"]

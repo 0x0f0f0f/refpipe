@@ -222,3 +222,11 @@ def test_bib_types_from_meta():
     r.meta["type"] = "article"
     del r.meta["venue"]
     assert "@misc{jansen-2026-ml4t," in render_bib([r])  # no venue: never a journal-less @article
+
+
+def test_project_keeps_its_own_citation_key():
+    r = arxiv_row("dir-fol", "laretto-2025-doctrinal-directed-fol", 2025, "2504.11225",
+                  bib={"key": "laretto-loregian-veltri-2025-directed-fol"})
+    bib = render_bib([r])  # a legacy multi-author key: kept verbatim, no format complaint, never emitted as a field
+    assert "@misc{laretto-loregian-veltri-2025-directed-fol," in bib and "  key " not in bib
+    assert "laretto-loregian-veltri-2025-directed-fol" in render_index([r])

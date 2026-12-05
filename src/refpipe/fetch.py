@@ -692,7 +692,8 @@ def _entry_point(src: Path) -> tuple[str | None, list[str]]:
                  if ("\\documentclass" in (t := _tex(p)) or "\\documentstyle" in t) and "\\begin{document}" in t]
         if not found:
             return None, []
-        main = min(found, key=lambda p: (len(p.relative_to(src).parts), str(p)))
+        # Authors ship templates beside the paper (IEEEtran's bare_adv.tex); arXiv ships the main file's .bbl.
+        main = min(found, key=lambda p: (not p.with_suffix(".bbl").is_file(), len(p.relative_to(src).parts), str(p)))
     missing: list[str] = []
     seen = {main}
     todo = [main]

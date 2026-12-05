@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
 from lxml import etree
 from lxml import html as lxml_html
 
@@ -76,9 +77,21 @@ def fetch_url(store: Store, ref: Ref, *, email: str | None, pdf: Path | None = N
     entry = store.entry(ref)
     state = _state(entry)
     if not (entry / "meta" / LANDING).exists():
-        resp = net.get(ref.key, "landing", email=email)
-        if resp.status_code != 200:
-            raise FetchError(f"{ref.key}: HTTP {resp.status_code}")
+        try:
+            resp = net.get(ref.key, "landing", email=email)
+            failure = None if resp.status_code == 200 else f"HTTP {resp.status_code}"
+        except httpx.HTTPError as exc:  # host gone or DNS failing: --meta and --pdf can still make the entry
+            resp, failure = None, f"{type(exc).__name__}: {exc}"
+        if failure:
+            if not all((manual or {}).get(k) for k in MANUAL_REQUIRED):
+                raise FetchError(f"{ref.key}: {failure}; pass --meta title=... authors=... year=... (and --pdf)")
+            merge_manual(entry, manual, f"{ref.key} (unreachable)", MANUAL_REQUIRED)
+            atomic_write(entry / "meta" / LANDING, json.dumps(
+                {"url": ref.key, "citation": {}, "unreachable": failure}, indent=1, sort_keys=True) + "\n")
+            state["unavailable"]["landing"] = f"{ref.key}: {failure}; metadata from --meta"
+            _save(entry, state)
+            _finish(entry, ref, state, pdf, manual)
+            return ref
         if resp.content.startswith(b"%PDF"):
             if len(resp.content) > PDF_CAP:
                 raise FetchError(f"{ref.key}: PDF over {PDF_CAP // MB} MB")

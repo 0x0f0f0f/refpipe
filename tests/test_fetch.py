@@ -11,7 +11,7 @@ import pytest
 from test_convert import make_pdf
 
 from refpipe import net
-from refpipe.fetch import FetchError, add_file, fetch_arxiv, pdf_facts
+from refpipe.fetch import FetchError, _entry_point, add_file, fetch_arxiv, pdf_facts
 from refpipe.ids import Ref
 from refpipe.store import Store
 
@@ -296,3 +296,15 @@ def test_pdf_facts_creation_date(tmp_path):
     assert pdf_facts(pdf) == f"{pdf.stat().st_size} bytes, 1 pages, sha256 {sha}, created 2021-01-04"
     pdf.write_bytes(make_pdf(["x"]))
     assert pdf_facts(pdf).endswith("created unknown")
+
+
+def test_entry_point_skips_a_shipped_template(tmp_path):
+    # 2209.03398 ships IEEEtran's bare_adv.tex next to main.tex; arXiv's main.bbl names the paper
+    doc = "\\documentclass{IEEEtran}\n\\begin{document}\n%s\n\\end{document}\n"
+    (tmp_path / "bare_adv.tex").write_text(doc % "template")
+    (tmp_path / "main.tex").write_text(doc % "\\input{01-intro}\n\\input{02-gone}")
+    (tmp_path / "01-intro.tex").write_text("intro")
+    (tmp_path / "main.bbl").write_text("\\begin{thebibliography}{1}\\end{thebibliography}")
+    assert _entry_point(tmp_path) == ("main.tex", ["02-gone.tex"])
+    (tmp_path / "main.bbl").unlink()
+    assert _entry_point(tmp_path)[0] == "bare_adv.tex"  # no signal: shallowest, then name order

@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 
 import pytest
@@ -90,11 +91,20 @@ def test_init_blocks_are_idempotent_and_gitignore_keeps_project_notes(tmp_path):
     Project.init(project.root, "clone")
     assert (project.root / ".gitignore").read_text().count(">>> refpipe") == 1
     assert (project.root / "AGENTS.md").read_text().count(">>> refpipe") == 1
+    claude_only = tmp_path / "claude-only"
+    claude_only.mkdir()
+    (claude_only / "CLAUDE.md").write_text("# Rules\n")
+    Project.init(claude_only, "clone")
+    assert not (claude_only / "AGENTS.md").exists() and ">>> refpipe" in (claude_only / "CLAUDE.md").read_text()
     materialize(project, store, "clone", LAYERS)
     subprocess.run(["git", "init", "-q"], cwd=project.root, check=True)
     ignored = subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all"],
         cwd=project.root, capture_output=True, text=True, check=True,
     ).stdout
-    assert "references/papers/alphaprobe/PROJECT.md" in ignored
+    assert "references/papers/alphaprobe/PROJECT.md" in ignored and "references/.ignore" in ignored
     assert "NOTES.md" not in ignored and "main.tex" not in ignored and LEDGER.name not in ignored
+    if shutil.which("rg"):  # git ignores the layers, yet agents' search (rg) must still see them
+        found = subprocess.run(["rg", "-l", "documentclass"], cwd=project.root, capture_output=True, text=True,
+                               check=False).stdout
+        assert "references/papers/alphaprobe/src/main.tex" in found

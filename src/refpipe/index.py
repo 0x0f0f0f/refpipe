@@ -33,7 +33,7 @@ NEEDS_VENUE = {"article", "inproceedings", "incollection"}  # without a venue th
 # Top-level meta.toml fields copied as BibTeX fields of the same name.
 META_FIELDS = ("series", "volume", "number", "pages", "publisher", "school", "isbn", "note")
 RAW_FIELDS = ("url", "doi", "eprint")  # emitted without TeX escaping
-OVERRIDE_ONLY = ("type", "author", "name_forms")  # manifest bib keys that are not emitted verbatim
+OVERRIDE_ONLY = ("type", "author", "name_forms", "key")  # manifest bib keys that are not emitted verbatim
 SOURCE_OF = {"arxiv": "arxiv", "url": "landing", "file": "manual"}  # id kind -> bib header metadata source
 
 
@@ -109,7 +109,8 @@ def _cell(s: str) -> str:
 
 
 def _key(r: Row) -> str:
-    return r.notes.get("key") or r.slug
+    """A project may keep its own citation key (`[papers.<slug>.bib] key`) for a paper the store keys otherwise."""
+    return r.bib.get("key") or r.notes.get("key") or r.slug
 
 
 def _year(r: Row) -> int:
@@ -172,10 +173,10 @@ def _sources(r: Row) -> set[str]:
 def _bib_entry(r: Row, problems: list[str]) -> dict:
     """Resolve one row into BibTeX fields, appending every problem found to `problems`."""
     where = f"[{r.slug}] ({r.ref})"
-    key = r.notes.get("key") or ""
+    key = r.bib.get("key") or r.notes.get("key") or ""
     if not key:
         problems.append(f"{where}: NOTES.md has no key")
-    elif not KEY_RE.match(key):
+    elif "key" not in r.bib and not KEY_RE.match(key):  # project overrides keep legacy keys citable as they are
         problems.append(f"{where}: key {key!r} does not match {KEY_RE.pattern}")
     names = r.bib.get("author") or r.meta.get("authors")
     if not names:
@@ -248,7 +249,7 @@ def _fold(s: str) -> str:
 def _repo_entry(r: Row, problems: list[str]) -> dict:
     """@software for a pinned git repo: authors from the manifest or the repo's NOTES.md (full names)."""
     where = f"[repos.{r.slug}] ({r.ref})"
-    key = r.notes.get("key") or r.slug
+    key = r.bib.get("key") or r.notes.get("key") or r.slug
     if not REPO_KEY_RE.match(key):
         problems.append(f"{where}: key {key!r} does not match {REPO_KEY_RE.pattern}")
     names = r.bib.get("author") or r.notes.get("authors")
